@@ -7,7 +7,7 @@ const { main } = require('../src/cli');
 function showQr(url) {
   require('qrcode-terminal').generate(url, { small: true }, (qr) => {
     console.error(qr);
-    console.error(`If the code will not scan, open this link on the phone that has the Steam app:\n${url}\n`);
+    console.error(`If the code will not scan, try opening this link on the phone that has the Steam app:\n${url}\n`);
   });
 }
 
