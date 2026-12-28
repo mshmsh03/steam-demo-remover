@@ -10,7 +10,7 @@ Version 1 was a script you pasted into the browser console. It worked, but it wa
 
 | | Version 1 (browser script) | Version 2 (this tool) |
 |---|---|---|
-| Finding the demos | A popup clicked through every page of the license list: 15–25 minutes for about 46,000 licenses | Reads the license list straight from Steam. Measured at about 330 apps per second, so 2–3 minutes for the same account |
+| Finding the demos | A popup clicked through every page of the license list: 15–25 minutes for about 46,000 licenses | Reads the license list straight from Steam. Measured on a real account: 30,524 licenses and 31,456 apps read in under 3 minutes, sign-in included |
 | What counts as a demo | A title with the word "Demo" in it | Steam's own app type, `Demo` |
 | Removing | The website's `removelicense` endpoint, which Steam holds to about one removal every 10 minutes | The Steam client's own `CancelLicenseForApp` call |
 | Picking up after a stop | A saved queue in the browser | Nothing to save. Every run reads the live list, so what is gone is simply not on it |
