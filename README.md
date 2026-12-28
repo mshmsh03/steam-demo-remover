@@ -12,10 +12,10 @@ Version 1 was a script you pasted into the browser console. It worked, but it wa
 |---|---|---|
 | Finding the demos | A popup clicked through every page of the license list: 15–25 minutes for about 46,000 licenses | Reads the license list straight from Steam. Measured on a real account: 30,524 licenses and 31,456 apps read in under 3 minutes, sign-in included |
 | What counts as a demo | A title with the word "Demo" in it | Steam's own app type, `Demo` |
-| Removing | The website's `removelicense` endpoint, which Steam holds to about one removal every 10 minutes | The Steam client's own `CancelLicenseForApp` call |
+| Removing | The website's `removelicense` endpoint, which Steam holds to about one removal every 10 minutes | The Steam client's own `CancelLicenseForApp` call. Measured: 3,132 demos in 56 minutes, about one per second |
 | Picking up after a stop | A saved queue in the browser | Nothing to save. Every run reads the live list, so what is gone is simply not on it |
 
-**What is measured, and what is not.** On a real account the scan time above is measured, and so is the removal call itself: Steam removed 3 of 3 demos with a normal license, and all 3 were gone from the license list afterwards. The speed of a long run is not measured yet. [ArchiSteamFarm](https://github.com/JustArchiNET/ArchiSteamFarm) uses the same call for its `rmlicense` command, and [another project](https://github.com/qiushanlin4/steam-license-cleaner) reports 7–13 removals per second with it. This tool sends 3 per second by default. Run `remove --limit 3` first and see what your account does.
+**Measured on a real account.** The scan read 30,524 licenses in under 3 minutes. A full run removed 3,132 demos in 56 minutes, about one per second, and all 3,132 were gone from the license list afterwards. Steam never asked the tool to slow down. The pace is lower than the `--rate` setting because the tool waits for Steam's answer before it sends the next call. [ArchiSteamFarm](https://github.com/JustArchiNET/ArchiSteamFarm) uses the same call for its `rmlicense` command. Run `remove --limit 3` first and see what your account does.
 
 **Expired licenses cannot be removed.** Steam marks some demo licenses as expired, and it refuses to remove those: 6 of 6 tried came back with code `8` (InvalidParam). The tool counts them in `scan`, lists them in `scan --json`, and does not send them to Steam. On the account this was tested on, 4,122 of 7,258 demos were expired.
 
@@ -49,7 +49,7 @@ Shows the count and the first ten names, asks you to type `yes`, then removes th
 | Option | For | Meaning |
 |---|---|---|
 | `--limit <n>` | `remove` | Stop after `n` demos |
-| `--rate <n>` | `remove` | Calls to Steam per second, 1 to 10. Default 3 |
+| `--rate <n>` | `remove` | The most calls to Steam per second, 1 to 10. Default 3. The measured pace was about 1 per second |
 | `--yes` | `remove` | Do not ask before removing |
 | `--json` | `scan` | Print the whole list as JSON, for example `scan --json > demos.json` |
 | `--verbose` | both | One line per demo, and technical detail on errors |
@@ -104,6 +104,7 @@ Version 1 is kept in [`legacy/browser-script.js`](legacy/browser-script.js). It 
 
 ## Limits
 
+- One demo with a normal license was also refused with code `8` on the tested account. The reason is not known.
 - Demos whose license Steam has marked expired stay on the account. The website's Remove link was not tried on them; another project reports that no route removes them.
 - Old demos that their developers published as type `Game` are not picked up. The legacy script matches by title and will find those.
 - The removal call is not a public, documented API. Steam can change it. The tool pins the exact version of the [steam-user](https://github.com/DoctorMcKay/node-steam-user) library it was tested with.

@@ -22,7 +22,7 @@
 - **QR sign-in only, and no token saved.** No password is ever typed and no credential sits on disk. The price is one scan per run.
 - **Demos are chosen by Steam's app type, not by title.** More exact than the word "Demo". Old demos typed `Game` are missed; the legacy script still finds those.
 - **No saved queue.** A scan takes a few minutes and reads the live list, so a re-run carries on by itself.
-- **3 calls per second by default.** Slower than the 7–13 per second another project reports, on purpose, until measured on a real account.
+- **3 calls per second by default.** Slower than the 7–13 per second another project reports, on purpose, until measured on a real account. **Measured 2026-12-29:** the real pace was 0.93 per second (3,132 demos in 56 minutes), because the queue waits for each answer before it sends the next call, so the setting is a ceiling. Steam never asked to slow down. Sending calls without waiting for the answer would be faster. Not built: the run it was needed for is done.
 - **The browser script moved to `legacy/browser-script.js`**, unchanged.
 
 ## 2026-12-28: Steam refuses expired licenses (found on the first real removal)

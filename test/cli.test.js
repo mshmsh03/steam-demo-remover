@@ -106,6 +106,7 @@ test('remove --limit 2 removes two and checks them against the live license list
   const r = await run(['remove', '--limit', '2', '--yes']);
   assert.equal(r.code, 0);
   assert.deepEqual(r.world.cancelled, [700, 701]);
+  assert.match(r.stderr, /at most 3 per second/); // a ceiling: the real pace depends on how fast Steam answers
   assert.match(r.stderr, /2 removed/);
   assert.match(r.stderr, /2 of the 2 tried are gone from your license list/);
   assert.deepEqual(r.world.licenses.map((l) => l.package_id), [52, 53, 60]);

@@ -18,7 +18,7 @@ Commands:
 
 Options:
   --limit <n>   remove: stop after n demos. Try 3 first.
-  --rate <n>    remove: calls to Steam per second, 1 to 10 (default 3).
+  --rate <n>    remove: the most calls to Steam per second, 1 to 10 (default 3).
   --yes         remove: do not ask before removing.
   --json        scan: print the whole list as JSON.
   --verbose     One line per demo, and technical detail on errors.
@@ -164,7 +164,7 @@ async function removeDemos({ steam, user, licenses, found, opts, deps }) {
   const tried = [];
   let removedSoFar = 0;
   let lastProgress = 0;
-  err(`\nRemoving ${plural(planned, 'demo')}, about ${opts.rate} per second. Ctrl+C stops safely.`);
+  err(`\nRemoving ${plural(planned, 'demo')}, at most ${opts.rate} per second. Ctrl+C stops safely.`);
 
   const result = await runQueue({
     targets,
