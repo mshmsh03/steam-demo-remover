@@ -1,85 +1,120 @@
 # Steam Demo Remover
 
-A browser console script that finds and removes **every demo license** from your Steam account — automatically, across all pages of your license list, no matter how many thousands you have.
+A command-line tool that finds **every demo license** on your Steam account and removes them, using the same call the Steam desktop app makes when you choose *Remove from account*.
 
-## Why?
+Steam has no bulk-remove button. If your account has collected hundreds or thousands of demos, the only official way is one *Remove* link per license on [your licenses page](https://store.steampowered.com/account/licenses/).
 
-Steam has no bulk-remove option. If your account has accumulated hundreds or thousands of demos, removing them means clicking "Remove" one by one on [your licenses page](https://store.steampowered.com/account/licenses/). This script does it all for you, and it handles the two things that break naive scripts:
+## Why version 2
 
-- **Pagination** — Steam shows only 100 licenses per page, and its pagination tokens only work for real page navigations. The script drives a small popup window through every page like a real user to collect all demos.
-- **Rate limiting** — Steam only allows a small batch of removals at a time (error `84`). The script waits out each cooldown and resumes automatically, for as long as it takes.
-- **Session expiry** — on long runs Steam's session token can go stale mid-run (error `21`). The script silently re-fetches a fresh token and keeps going, instead of dying.
-- **Already-removed items** — if an item was already removed (by an earlier run, or elsewhere) Steam returns error `29` ("duplicate request") instead of success. The script recognizes this as *done* and moves on immediately, instead of getting stuck retrying something that's already gone.
+Version 1 was a script you pasted into the browser console. It worked, but it was slow in two places. Version 2 fixes both.
+
+| | Version 1 (browser script) | Version 2 (this tool) |
+|---|---|---|
+| Finding the demos | A popup clicked through every page of the license list: 15–25 minutes for about 46,000 licenses | Reads the license list straight from Steam. Measured at about 330 apps per second, so 2–3 minutes for the same account |
+| What counts as a demo | A title with the word "Demo" in it | Steam's own app type, `Demo` |
+| Removing | The website's `removelicense` endpoint, which Steam holds to about one removal every 10 minutes | The Steam client's own `CancelLicenseForApp` call |
+| Picking up after a stop | A saved queue in the browser | Nothing to save. Every run reads the live list, so what is gone is simply not on it |
+
+**About the removal speed.** The scan speed above is measured. The removal speed on a large account has not been measured yet. What is known: the call answers in under half a second, [ArchiSteamFarm](https://github.com/JustArchiNET/ArchiSteamFarm) uses the same call for its `rmlicense` command, and [another project](https://github.com/qiushanlin4/steam-license-cleaner) reports 7–13 removals per second with it. This tool sends 3 per second by default. Run `remove --limit 3` first and see what your account does.
+
+## What you need
+
+- [Node.js](https://nodejs.org) 20 or newer
+- The Steam app on your phone, to approve the sign-in
+
+## Use
+
+```
+npx github:mshmsh03/steam-demo-remover scan
+```
+
+Lists the demos on your account. Removes nothing.
+
+```
+npx github:mshmsh03/steam-demo-remover remove --limit 3
+```
+
+Removes three demos, so you can see it work and how fast Steam answers.
+
+```
+npx github:mshmsh03/steam-demo-remover remove
+```
+
+Shows the count and the first ten names, asks you to type `yes`, then removes them all. Ctrl+C stops safely after the current demo. Run it again to carry on.
+
+### Options
+
+| Option | For | Meaning |
+|---|---|---|
+| `--limit <n>` | `remove` | Stop after `n` demos |
+| `--rate <n>` | `remove` | Calls to Steam per second, 1 to 10. Default 3 |
+| `--yes` | `remove` | Do not ask before removing |
+| `--json` | `scan` | Print the whole list as JSON, for example `scan --json > demos.json` |
+| `--verbose` | both | One line per demo, and technical detail on errors |
+
+## Signing in
+
+The tool shows a QR code. Open the Steam app on your phone, tap the shield, and scan it. You type no password, and the tool saves nothing on your computer, so every run asks for a new scan.
+
+Steam treats this as a new sign-in, so you may get its usual "new device" notice. The tool signs out when it finishes. To remove the device from your account as well, use *Steam Guard → Manage devices* in Steam.
+
+The tool can only reach the fast removal call by signing in the way the Steam app does. That call does not exist on Steam's website or public web API.
 
 ## Safety
 
-- Only removes licenses whose title contains the **whole word "Demo"** — it will never match games like *Demon Slayer* or *Demolition Derby*.
-- Only touches **free licenses** (rows with a Remove link). Paid games don't have one, so they can never be selected.
-- Shows a **confirmation popup** listing what will be removed before anything is deleted — one click, once per run.
-- Progress is saved to `localStorage` after **every single removal**, so an interruption never loses progress.
+A demo is removed only when all of these are true:
 
-> Note: removing a demo license is permanent, but demos are free — you can always add them back from their store page.
+- Steam's own type for the app is `Demo`. A game such as *Demon Slayer*, or a free game with "Demo" in its title, is never matched.
+- Every license of yours that grants it is a free package (Steam billing type *No Cost* or *Free On Demand*).
+- Those packages hold nothing but demos. A demo that comes inside a package with a game, DLC or tool is left alone, because removing it would take the rest with it.
+- The license is yours. Licenses lent to you through family sharing are ignored.
+- Steam returned details for it. Anything Steam gave no details for is left alone.
 
-## Usage
+`scan` shows what would be removed and what is left alone, and why. `remove` shows the same, then waits for you to type `yes`.
 
-1. **One-time setup:** allow popups for `store.steampowered.com`
-   (Chrome/Brave: `chrome://settings/content/popups` → add to "Allowed", or click the blocked-popup icon in the address bar when prompted).
-2. Log into Steam in your browser and go to
-   `https://store.steampowered.com/account/licenses/`
-3. Open the developer console (`F12` → **Console** tab).
-4. Paste the entire contents of [`steam-demo-remover.js`](steam-demo-remover.js) and press **Enter**.
-5. A small popup opens and walks through all your license pages collecting demos (~100 licenses per page — a big account takes 15–25 minutes). **Don't touch the popup.**
-6. Click **OK** on the confirmation dialog.
-7. Leave the tab open. That's it — the script removes demos, waits out every rate limit, and logs progress with timestamps.
+After removing, the tool compares against the license list Steam sends back, and reports how many are really gone, not just how many calls Steam answered with OK.
 
-### While it runs
+> Removing a demo license is permanent, but demos are free. You can add one back from its store page.
 
-- Keep the tab open (refreshing kills the script — but you can just paste it again to resume).
-- Don't let your PC sleep (screen off is fine).
-- Watch progress in the console: `✅ Removed (123 done, 456 left): ...`
+## If Steam refuses
 
-### Controls
+The tool reads the result code Steam returns for each call.
 
-| Action | Command (in console) |
-|---|---|
-| Stop the script | `stopDemoRemoval = true` |
-| See the remaining queue | `console.table(JSON.parse(localStorage.getItem('demoRemovalQueue')))` |
-| Force a fresh rescan | `localStorage.removeItem('demoRemovalQueue')` then paste the script again |
-
-### Configuration
-
-Tweak the constants at the top of the script:
-
-| Constant | Default | Meaning |
+| Code | Meaning | What the tool does |
 |---|---|---|
-| `RETRY_MINUTES` | `1` | How often to re-check when Steam rate-limits removals. Steam frees roughly one removal slot every ~10 minutes; checking every minute grabs each slot as soon as it opens and catches any faster windows Steam occasionally allows. |
-| `REMOVE_DELAY_MS` | `3000` | Pause between individual removals |
-| `PAGE_SETTLE_MS` | `800` | Pause after each page load during the scan |
+| `1` OK | Removed | Next demo |
+| `84` RateLimitExceeded, `25` LimitExceeded | Slow down | Waits 30 seconds, then longer each time up to 15 minutes, and retries the same demo. Gives up the run after 12 waits in a row |
+| `3`, `10`, `16`, `20`, or no answer | Steam could not be reached | Retries the same demo up to 5 times, 10 seconds apart |
+| Anything else | Steam refused this license | Counts it by code and moves on |
 
-## How it works
+If 10 demos in a row are refused or get no answer, the run stops rather than work through the whole list for nothing. `--verbose` shows the code for each demo.
 
-1. **Scan** — opens a popup on the licenses page and clicks Steam's real *Next* link page after page (direct URL fetches get redirected — Steam requires genuine navigations with the right referrer). On each page it parses the `RemoveFreeLicense(packageid, base64Name)` links, base64-decodes the names, and keeps only whole-word "Demo" titles.
-2. **Confirm** — shows the count and a sample of names; nothing is removed until you click OK.
-3. **Remove** — POSTs each package to Steam's own `account/removelicense` endpoint with your session ID, and reads the numeric `success` code it returns:
-   - `1` → removed. Next item.
-   - `84` → genuinely rate-limited. Wait, then retry the *same* item.
-   - `29` → "duplicate request" — this item was already removed (by an earlier run, or otherwise). Counted as done, no wait, move on immediately.
-   - `21` → session token expired. Silently fetch a fresh token and retry the same item.
-   - anything else → unknown error. The item is moved to the back of the queue and retried later (never dropped), with a running tally of error codes logged to the console.
+Exit codes: `0` finished, `1` could not sign in or lost the connection, `2` wrong usage, `3` Steam stopped the run (refusals or rate limit).
 
-## Troubleshooting
+## The old browser script
 
-- **"Popup blocked"** — allow popups for `store.steampowered.com` and paste the script again.
-- **Scan keeps restarting** — Steam's pagination tokens expire quickly; the script retries up to 5 times. Check your connection and rerun.
-- **Rate-limited forever (`⏳ Rate-limited (code 84)`)** — normal. Steam's sustained limit varies over time — sometimes roughly one removal per 10 minutes, sometimes bursts of dozens per hour. Hundreds of demos may take days; tens of thousands can take months at the slow end. The script is built for exactly this — leave it running, or stop and resume whenever you like (progress is never lost).
-- **Lots of `✅ Already removed previously` lines** — expected right after resuming a queue that's been running a while, or after a rescan. It just means Steam confirms those licenses are already gone; the script is clearing stale entries, not doing new work. It should give way to genuine new removals shortly after.
-- **Repeating `❌ Error N` lines** (any code other than 1, 21, 29, 84) — Steam refused those removals with error code `N`; the script keeps them in the queue and retries automatically. If a code repeats endlessly and nothing else is progressing, refresh the page, confirm you're still logged in, and paste the script again.
-- **`🔒 You are logged out of Steam`** — the script detected your session is gone rather than just stale. Log back in and paste the script again; it resumes from where it stopped.
-- **Massive accounts** — if you have tens of thousands of demos, consider also asking [Steam Support](https://help.steampowered.com) to bulk-remove them; they have tools users don't. The script can keep running in the meantime — nothing is lost by doing both.
+Version 1 is kept in [`legacy/browser-script.js`](legacy/browser-script.js). It needs nothing installed and no new sign-in, and it uses the website endpoint, so it is the fallback if Steam refuses the client call for some licenses. Its instructions are in the comment at the top of the file. Expect about one removal every 10 minutes.
+
+## Limits
+
+- Old demos that their developers published as type `Game` are not picked up. The legacy script matches by title and will find those.
+- The removal call is not a public, documented API. Steam can change it. The tool pins the exact version of the [steam-user](https://github.com/DoctorMcKay/node-steam-user) library it was tested with.
+
+## Development
+
+```
+git clone https://github.com/mshmsh03/steam-demo-remover
+cd steam-demo-remover
+npm install
+npm test
+node bin/steam-demo-remover.js --help
+```
+
+The rules for what gets removed are in `src/pick-demos.js` and the pacing in `src/run-queue.js`. Neither touches the network, and both are covered by tests. Everything that talks to Steam is in `src/steam.js`.
 
 ## Disclaimer
 
-Not affiliated with Valve. Uses the same endpoint as the Remove button on Steam's own licenses page, on your own account, at a throttled pace. Use at your own risk.
+Not affiliated with Valve. It acts on your own account only, and only on free demo licenses. Use at your own risk.
 
 ## License
 

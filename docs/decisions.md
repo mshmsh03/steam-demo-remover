@@ -1,0 +1,26 @@
+# Decisions
+
+## 2026-12-28: How version 2 reaches the fast removal call
+
+**Problem.** Version 1 was slow twice: a 15–25 minute popup scan, and the website's `removelicense` endpoint, which Steam holds to about one removal every 10 minutes. The Steam client has its own call, `UserAccount.CancelLicenseForApp`, that the website limit does not cover. It exists only on the client connection (the public web API answers 404 for it), so something has to be signed in the way the Steam app is.
+
+**Options.**
+
+1. A Node command-line tool that signs in as a Steam client (QR code) using the `steam-user` library.
+2. A script pasted into the Steam desktop app's developer console (Steam started with `-cef-enable-debugging`).
+3. Keep the browser script and only tidy it.
+
+**Picked: 1, by the owner.** It keeps working across Steam app updates, reads the license list and app types straight from Steam, and needs no password. It costs a Node install and a new sign-in on the account.
+
+**Declined.** Option 2 hooks into Steam's internal, renamed-on-every-update code. Option 3 stays at one removal per 10 minutes.
+
+**Revisit** if the trial on a real account shows Steam refusing the client call for these demos. The fallback is the website endpoint in `legacy/browser-script.js`.
+
+## 2026-12-28: Decided during the build (cheap to change)
+
+- **The cancel call goes through `steam-user`'s internal `_send`.** The library has no public method for it. `steam-user` is pinned to exactly 5.3.0 so an update cannot change that underneath us. Checked against real Steam with an anonymous session: the call gets an answer with a result code.
+- **QR sign-in only, and no token saved.** No password is ever typed and no credential sits on disk. The price is one scan per run.
+- **Demos are chosen by Steam's app type, not by title.** More exact than the word "Demo". Old demos typed `Game` are missed; the legacy script still finds those.
+- **No saved queue.** A scan takes a few minutes and reads the live list, so a re-run carries on by itself.
+- **3 calls per second by default.** Slower than the 7–13 per second another project reports, on purpose, until measured on a real account.
+- **The browser script moved to `legacy/browser-script.js`**, unchanged.
