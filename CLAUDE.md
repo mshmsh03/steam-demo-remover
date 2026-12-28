@@ -5,7 +5,7 @@ A Node command-line tool that removes demo licenses from a Steam account. Read `
 ## Commands
 
 - `npm install`
-- `npm test` (Node's built-in runner, no network, about 2 seconds)
+- `npm test` (Node's built-in runner, no internet, about 2 seconds; the QR page tests use a port on 127.0.0.1)
 - `node bin/steam-demo-remover.js --help`
 
 ## Layout
@@ -13,6 +13,7 @@ A Node command-line tool that removes demo licenses from a Steam account. Read `
 - `src/pick-demos.js`: which demos are safe to remove. Pure, no network.
 - `src/run-queue.js`: pacing, retries and stop rules. Pure; time and Steam are passed in.
 - `src/steam.js`: everything that talks to Steam.
+- `src/qr-display.js`: draws the sign-in QR code in the terminal and on a local page, and redraws it when Steam replaces it.
 - `src/cli.js`: arguments, wording, the scan and remove flows. Steam and the terminal come in through `deps`, so `test/cli.test.js` runs both flows against a pretend account.
 - `legacy/browser-script.js`: version 1, kept as the slow fallback. Do not change it.
 
@@ -20,5 +21,6 @@ A Node command-line tool that removes demo licenses from a Steam account. Read `
 
 - `steam-user` is pinned to an exact version because the cancel call uses its internal `_send`. Before bumping it, re-check `_send(header, body, callback)` and that the callback still gets `(body, header)` with `header.proto.eresult`.
 - Never run `remove` against a real account to test. Use the pretend account in `test/cli.test.js`. An anonymous Steam session (`logOn({anonymous: true})`) is enough to check the read side for real.
+- Steam replaces the QR code about every 20 seconds (measured). Treat an old code as dead: that is the likely reason the first real scan failed, though it was not tested on its own. `steam-session` (pinned) reports the new link only in its `debug` event, as `('poll response', { newChallengeUrl })`. Re-check that before bumping it. A test that calls `signInWithQr` must pass its own `session`, or it goes to real Steam.
 - No sign-in token is saved anywhere, by design.
 - Messages go to stderr, data (`scan`, `--json`) to stdout.

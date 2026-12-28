@@ -28,6 +28,8 @@ function fakeWorld({ cancelCode = 1 } = {}) {
       900: { type: 'Game', name: 'Paid Game' },
     },
     signIns: 0,
+    qrOptions: null,
+    qrEvents: [],
     cancelled: [],
     loggedOff: false,
   };
@@ -35,7 +37,13 @@ function fakeWorld({ cancelCode = 1 } = {}) {
   user.steamID = { accountid: ME };
   user.logOff = () => { world.loggedOff = true; };
   world.steam = {
-    signInWithQr: async ({ onQr }) => { world.signIns++; onQr('https://s.team/q/1/123'); return 'token'; },
+    signInWithQr: async ({ onQr, onScanned }) => {
+      world.signIns++;
+      onQr('https://s.team/q/1/123');
+      onQr('https://s.team/q/1/456'); // Steam replaces the code while it waits
+      onScanned();
+      return 'token';
+    },
     logOn: async () => ({ user, licenses: world.licenses }),
     fetchPackages: async (_u, ids) => Object.fromEntries(ids.map((id) => [id, world.packages[id] ?? null])),
     fetchApps: async (_u, ids) => Object.fromEntries(ids.filter((id) => world.apps[id]).map((id) => [id, world.apps[id]])),
@@ -60,7 +68,14 @@ async function run(argv, world = fakeWorld(), { answer = 'yes', isTTY = true } =
     steam: world.steam,
     out: (s) => stdout.push(s),
     err: (s) => stderr.push(s),
-    showQr: (url) => stderr.push(`QR ${url}`),
+    qrDisplay: async (options) => {
+      world.qrOptions = options;
+      return {
+        show: (url) => world.qrEvents.push(`show ${url}`),
+        scanned: () => world.qrEvents.push('scanned'),
+        done: (signedIn) => world.qrEvents.push(signedIn ? 'signed in' : 'not signed in'),
+      };
+    },
     confirm: async () => answer,
     isTTY,
     sleep: async () => {},
@@ -140,6 +155,20 @@ test('a failed sign-in is one clear line and exit code 1', async () => {
   assert.equal(r.code, 1);
   assert.match(r.stderr, /Nobody approved the sign-in in time/);
   assert.doesNotMatch(r.stderr, /at .*\.js:\d+/); // no stack trace without --verbose
+  assert.deepEqual(world.qrEvents, ['not signed in']);
+});
+
+test('shows every code Steam sends, then closes the code once signed in', async () => {
+  const r = await run(['scan']);
+  assert.equal(r.code, 0);
+  assert.deepEqual(r.world.qrEvents, ['show https://s.team/q/1/123', 'show https://s.team/q/1/456', 'scanned', 'signed in']);
+  assert.deepEqual(r.world.qrOptions, { browser: true });
+});
+
+test('--no-browser keeps the code in the terminal only', async () => {
+  const r = await run(['scan', '--no-browser']);
+  assert.equal(r.code, 0);
+  assert.deepEqual(r.world.qrOptions, { browser: false });
 });
 
 test('a connection lost during the scan is one clear line, not a crash', async () => {
@@ -169,6 +198,7 @@ test('--help explains both commands', async () => {
   assert.match(r.stdout, /scan/);
   assert.match(r.stdout, /remove/);
   assert.match(r.stdout, /--limit/);
+  assert.match(r.stdout, /--no-browser/);
 });
 
 test('the real program starts: --version prints the package version', () => {

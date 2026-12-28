@@ -24,3 +24,12 @@
 - **No saved queue.** A scan takes a few minutes and reads the live list, so a re-run carries on by itself.
 - **3 calls per second by default.** Slower than the 7–13 per second another project reports, on purpose, until measured on a real account.
 - **The browser script moved to `legacy/browser-script.js`**, unchanged.
+
+## 2026-12-28: The QR code would not scan (found on the first real try)
+
+Measured against real Steam: the QR link is replaced about every 21 seconds. The tool drew only the first one, so the code on screen was most likely dead before a phone could reach it. (The swap is measured. That an old code is refused was not tested on its own.)
+
+- **Every new code is drawn.** `steam-session` 1.9.4 has no public event for it, so the tool reads the new link from the library's `debug` event. The library is pinned for that reason.
+- **A bigger copy opens in the browser**, on a page served from 127.0.0.1 only, and it reloads the code by itself. Reason: a terminal draws the code with half-block letters, and how well a phone reads those depends on the terminal's font and line spacing. `--no-browser` turns it off.
+- **The terminal code sets its own black and white** (the `qrcode` library, in place of `qrcode-terminal`), so it is not drawn inverted on a light terminal theme.
+- **Dropped: "open this link on your phone".** It was never verified, and the link now changes every 20 seconds.

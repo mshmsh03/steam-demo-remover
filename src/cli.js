@@ -22,11 +22,13 @@ Options:
   --yes         remove: do not ask before removing.
   --json        scan: print the whole list as JSON.
   --verbose     One line per demo, and technical detail on errors.
+  --no-browser  Show the sign-in code in the terminal only.
   -h, --help    Show this help.
   -v, --version Show the version.
 
-You sign in by scanning a QR code with the Steam app on your phone. No password is
-typed and nothing is saved on this computer, so each run asks for a new scan.
+You sign in by scanning a QR code with the Steam app on your phone. The code is drawn
+in the terminal and, bigger, on a page in your browser. No password is typed and
+nothing is saved on this computer, so each run asks for a new scan.
 
 Examples:
   steam-demo-remover scan
@@ -70,6 +72,7 @@ function parse(argv) {
         yes: { type: 'boolean', default: false },
         json: { type: 'boolean', default: false },
         verbose: { type: 'boolean', default: false },
+        'no-browser': { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h', default: false },
         version: { type: 'boolean', short: 'v', default: false },
       },
@@ -86,6 +89,7 @@ function parse(argv) {
   return {
     ...values,
     command: positionals[0],
+    browser: !values['no-browser'],
     limit: values.limit === undefined ? Infinity : wholeNumber(values.limit, 'limit', 1, 10_000_000),
     rate: values.rate === undefined ? 3 : wholeNumber(values.rate, 'rate', 1, 10),
   };
@@ -249,11 +253,20 @@ async function main(argv, deps) {
   const { steam } = deps; // read late: loading the Steam library is slow, and --help does not need it
   let user;
   try {
+    const qr = await deps.qrDisplay({ browser: opts.browser });
     err('Sign in: open the Steam app on your phone, tap the shield, then scan this code.');
-    const token = await steam.signInWithQr({
-      onQr: deps.showQr,
-      onScanned: () => err('Scanned. Now approve the sign-in on your phone.'),
-    });
+    let token;
+    try {
+      token = await steam.signInWithQr({
+        onQr: qr.show,
+        onScanned: () => {
+          qr.scanned();
+          err('Scanned. Now approve the sign-in on your phone.');
+        },
+      });
+    } finally {
+      qr.done(Boolean(token));
+    }
     const session = await steam.logOn(token);
     user = session.user;
     err(`Signed in. Reading ${plural(session.licenses.length, 'license')}...`);

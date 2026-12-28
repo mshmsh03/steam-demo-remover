@@ -51,10 +51,13 @@ Shows the count and the first ten names, asks you to type `yes`, then removes th
 | `--yes` | `remove` | Do not ask before removing |
 | `--json` | `scan` | Print the whole list as JSON, for example `scan --json > demos.json` |
 | `--verbose` | both | One line per demo, and technical detail on errors |
+| `--no-browser` | both | Show the sign-in code in the terminal only |
 
 ## Signing in
 
 The tool shows a QR code. Open the Steam app on your phone, tap the shield, and scan it. You type no password, and the tool saves nothing on your computer, so every run asks for a new scan.
+
+The code is drawn in the terminal, and a bigger copy opens in your browser on a page served from your own computer (`http://127.0.0.1:...`). Steam replaces the code about every 20 seconds, so both copies redraw themselves to stay current. If the terminal copy will not scan, use the browser one. `--no-browser` turns the page off.
 
 Steam treats this as a new sign-in, so you may get its usual "new device" notice. The tool signs out when it finishes. To remove the device from your account as well, use *Steam Guard → Manage devices* in Steam.
 
@@ -110,7 +113,7 @@ npm test
 node bin/steam-demo-remover.js --help
 ```
 
-The rules for what gets removed are in `src/pick-demos.js` and the pacing in `src/run-queue.js`. Neither touches the network, and both are covered by tests. Everything that talks to Steam is in `src/steam.js`.
+The rules for what gets removed are in `src/pick-demos.js` and the pacing in `src/run-queue.js`. Neither touches the network, and both are covered by tests. Everything that talks to Steam is in `src/steam.js`, and the sign-in code is drawn by `src/qr-display.js`.
 
 ## Disclaimer
 

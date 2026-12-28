@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { encodeAppIdRequest, cancelLicenseForApp, chunk, withTimeout } = require('../src/steam');
+const { EventEmitter } = require('node:events');
+const { encodeAppIdRequest, cancelLicenseForApp, chunk, withTimeout, signInWithQr } = require('../src/steam');
 
 const hex = (buf) => buf.toString('hex');
 
@@ -50,4 +51,52 @@ test('a lookup that never answers fails with the given message', async () => {
 test('splits a list into chunks', () => {
   assert.deepEqual(chunk([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
   assert.deepEqual(chunk([], 2), []);
+});
+
+// A stand-in for steam-session's LoginSession: same events, no network.
+function pretendSession(firstLink) {
+  const session = new EventEmitter();
+  session.startWithQR = async () => ({ qrChallengeUrl: firstLink });
+  return session;
+}
+const nextTick = () => new Promise((resolve) => setImmediate(resolve));
+
+test('shows the new QR link each time Steam replaces it', async () => {
+  const session = pretendSession('link-1');
+  const shown = [];
+  const signIn = signInWithQr({ session, onQr: (link) => shown.push(link) });
+  await nextTick();
+  session.emit('debug', 'poll response', {}); // most answers carry no new link
+  session.emit('debug', 'poll response', { newChallengeUrl: 'link-2' });
+  session.emit('debug', 'poll response', { newChallengeUrl: 'link-2' }); // the same one again
+  session.emit('debug', 'start qr session response', { newChallengeUrl: 'link-9' }); // not a poll answer
+  session.emit('debug', 'poll response', { newChallengeUrl: 'link-3' });
+  session.refreshToken = 'token';
+  session.emit('authenticated');
+  assert.equal(await signIn, 'token');
+  assert.deepEqual(shown, ['link-1', 'link-2', 'link-3']);
+});
+
+test('stops replacing the QR link once the phone has scanned it', async () => {
+  const session = pretendSession('link-1');
+  const shown = [];
+  let scans = 0;
+  const signIn = signInWithQr({ session, onQr: (link) => shown.push(link), onScanned: () => { scans++; } });
+  await nextTick();
+  session.emit('remoteInteraction');
+  session.emit('debug', 'poll response', { newChallengeUrl: 'link-2' });
+  session.refreshToken = 'token';
+  session.emit('authenticated');
+  await signIn;
+  assert.equal(scans, 1);
+  assert.deepEqual(shown, ['link-1']);
+});
+
+test('a sign-in nobody approves fails with a plain message', async () => {
+  const session = pretendSession('link-1');
+  const signIn = signInWithQr({ session, onQr: () => {}, timeoutMs: 1234 });
+  await nextTick();
+  session.emit('timeout');
+  await assert.rejects(signIn, /Nobody approved the sign-in in time/);
+  assert.equal(session.loginTimeout, 1234);
 });

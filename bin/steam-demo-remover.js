@@ -1,13 +1,28 @@
 #!/usr/bin/env node
 'use strict';
 
+const { spawn } = require('node:child_process');
 const readline = require('node:readline/promises');
 const { main } = require('../src/cli');
 
-function showQr(url) {
-  require('qrcode-terminal').generate(url, { small: true }, (qr) => {
-    console.error(qr);
-    console.error(`If the code will not scan, try opening this link on the phone that has the Steam app:\n${url}\n`);
+function openBrowser(address) {
+  const [command, args] = {
+    win32: ['cmd', ['/c', 'start', '', address]],
+    darwin: ['open', [address]],
+  }[process.platform] || ['xdg-open', [address]];
+  const child = spawn(command, args, { stdio: 'ignore', detached: true, windowsHide: true });
+  child.on('error', () => {}); // no browser to start: the address is printed under the code
+  child.unref();
+}
+
+// Loaded lazily, like Steam below, so --help and --version answer at once.
+function qrDisplay(options) {
+  return require('../src/qr-display').openQrDisplay({
+    write: (text) => process.stderr.write(text),
+    isTTY: Boolean(process.stderr.isTTY),
+    columns: () => process.stderr.columns,
+    openBrowser,
+    ...options,
   });
 }
 
@@ -21,11 +36,10 @@ async function confirm(question) {
 }
 
 main(process.argv.slice(2), {
-  // Loaded lazily so --help and --version answer at once.
   get steam() { return require('../src/steam'); },
   out: (text) => console.log(text),
   err: (text) => console.error(text),
-  showQr,
+  qrDisplay,
   confirm,
   isTTY: Boolean(process.stdin.isTTY),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

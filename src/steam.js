@@ -66,17 +66,35 @@ function cancelLicenseForApp(user, appid, timeoutMs = 15000) {
  * Sign in by QR code. Nothing is typed: the person approves in the Steam phone app.
  * Resolves with a refresh token that is kept in memory only.
  */
-async function signInWithQr({ onQr, onScanned = () => {}, timeoutMs = 3 * 60 * 1000 }) {
-  const session = new LoginSession(EAuthTokenPlatformType.SteamClient);
+async function signInWithQr({ onQr, onScanned = () => {}, timeoutMs = 3 * 60 * 1000, session = new LoginSession(EAuthTokenPlatformType.SteamClient) }) {
   session.loginTimeout = timeoutMs;
-  const { qrChallengeUrl } = await session.startWithQR();
-  onQr(qrChallengeUrl);
-  return new Promise((resolve, reject) => {
-    session.on('remoteInteraction', onScanned);
+  let shown = null;
+  let scanned = false;
+  const show = (link) => {
+    if (!link || link === shown || scanned) return;
+    shown = link;
+    onQr(link);
+  };
+
+  const approved = new Promise((resolve, reject) => {
+    // Steam replaces the code about every 20 seconds; only the newest is sure to work.
+    // steam-session 1.9.4 reports the new link only in this event.
+    session.on('debug', (label, answer) => {
+      if (label === 'poll response') show(answer?.newChallengeUrl);
+    });
+    session.on('remoteInteraction', () => {
+      scanned = true;
+      onScanned();
+    });
     session.on('authenticated', () => resolve(session.refreshToken));
     session.on('timeout', () => reject(new Error('Nobody approved the sign-in in time. Run the command again for a new QR code.')));
     session.on('error', (err) => reject(new Error(`Steam sign-in failed: ${err.message}`)));
   });
+  approved.catch(() => {}); // the caller gets it below; this only covers a failure to start
+
+  const { qrChallengeUrl } = await session.startWithQR();
+  show(qrChallengeUrl);
+  return approved;
 }
 
 /** Connect as the signed-in account and wait for its license list. */
