@@ -1,0 +1,183 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { execFileSync, spawnSync } = require('node:child_process');
+const path = require('node:path');
+const { main } = require('../src/cli');
+const { version } = require('../package.json');
+
+const ME = 1001;
+const BIN = path.join(__dirname, '..', 'bin', 'steam-demo-remover.js');
+
+// A pretend Steam account: three demos, one free game, one paid game.
+function fakeWorld({ cancelCode = 1 } = {}) {
+  const world = {
+    licenses: [50, 51, 52, 53, 60].map((package_id) => ({ package_id, owner_id: ME })),
+    packages: {
+      50: { billingtype: 12, appids: [700] },
+      51: { billingtype: 12, appids: [701] },
+      52: { billingtype: 12, appids: [702] },
+      53: { billingtype: 12, appids: [800] },
+      60: { billingtype: 1, appids: [900] },
+    },
+    apps: {
+      700: { type: 'Demo', name: 'Alpha Demo' },
+      701: { type: 'Demo', name: 'Beta Demo' },
+      702: { type: 'Demo', name: 'Gamma Demo' },
+      800: { type: 'Game', name: 'Free Game' },
+      900: { type: 'Game', name: 'Paid Game' },
+    },
+    signIns: 0,
+    cancelled: [],
+    loggedOff: false,
+  };
+  const user = new EventEmitter();
+  user.steamID = { accountid: ME };
+  user.logOff = () => { world.loggedOff = true; };
+  world.steam = {
+    signInWithQr: async ({ onQr }) => { world.signIns++; onQr('https://s.team/q/1/123'); return 'token'; },
+    logOn: async () => ({ user, licenses: world.licenses }),
+    fetchPackages: async (_u, ids) => Object.fromEntries(ids.map((id) => [id, world.packages[id] ?? null])),
+    fetchApps: async (_u, ids) => Object.fromEntries(ids.filter((id) => world.apps[id]).map((id) => [id, world.apps[id]])),
+    cancelLicenseForApp: async (_u, appid) => {
+      world.cancelled.push(appid);
+      if (cancelCode === 1) {
+        const gone = Object.keys(world.packages).find((p) => world.packages[p].appids.includes(appid));
+        world.licenses = world.licenses.filter((l) => l.package_id !== Number(gone));
+        user.emit('licenses', world.licenses);
+      }
+      return cancelCode;
+    },
+    resultName: (code) => ({ 1: 'OK', 15: 'AccessDenied' }[code] || String(code)),
+  };
+  return world;
+}
+
+async function run(argv, world = fakeWorld(), { answer = 'yes', isTTY = true } = {}) {
+  const stdout = [];
+  const stderr = [];
+  const code = await main(argv, {
+    steam: world.steam,
+    out: (s) => stdout.push(s),
+    err: (s) => stderr.push(s),
+    showQr: (url) => stderr.push(`QR ${url}`),
+    confirm: async () => answer,
+    isTTY,
+    sleep: async () => {},
+    onInterrupt: () => {},
+  });
+  return { code, stdout: stdout.join('\n'), stderr: stderr.join('\n'), world };
+}
+
+test('scan lists the demos and removes nothing', async () => {
+  const r = await run(['scan']);
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /3 demos can be removed/);
+  assert.match(r.stdout, /Alpha Demo/);
+  assert.match(r.stdout, /Nothing was removed/);
+  assert.doesNotMatch(r.stdout, /Free Game|Paid Game/);
+  assert.deepEqual(r.world.cancelled, []);
+  assert.equal(r.world.loggedOff, true);
+});
+
+test('scan --json prints only JSON on stdout', async () => {
+  const r = await run(['scan', '--json']);
+  const data = JSON.parse(r.stdout);
+  assert.deepEqual(data.demos.map((d) => d.appid), [700, 701, 702]);
+  assert.equal(data.kept.notDemo, 2);
+});
+
+test('remove --limit 2 removes two and checks them against the live license list', async () => {
+  const r = await run(['remove', '--limit', '2', '--yes']);
+  assert.equal(r.code, 0);
+  assert.deepEqual(r.world.cancelled, [700, 701]);
+  assert.match(r.stderr, /2 removed/);
+  assert.match(r.stderr, /2 of the 2 tried are gone from your license list/);
+  assert.deepEqual(r.world.licenses.map((l) => l.package_id), [52, 53, 60]);
+});
+
+test('remove asks first and does nothing unless the answer is yes', async () => {
+  const r = await run(['remove'], fakeWorld(), { answer: 'y' });
+  assert.equal(r.code, 0);
+  assert.deepEqual(r.world.cancelled, []);
+  assert.match(r.stderr, /Nothing was removed/);
+});
+
+test('remove goes ahead when the answer is yes', async () => {
+  const r = await run(['remove'], fakeWorld(), { answer: ' YES ' });
+  assert.deepEqual(r.world.cancelled, [700, 701, 702]);
+  assert.match(r.stderr, /3 removed/);
+});
+
+test('remove refuses to run unattended without --yes, before signing in', async () => {
+  const r = await run(['remove'], fakeWorld(), { isTTY: false });
+  assert.equal(r.code, 2);
+  assert.equal(r.world.signIns, 0);
+  assert.match(r.stderr, /--yes/);
+});
+
+test('remove reports refusals by code and exits 3 when nothing works', async () => {
+  const r = await run(['remove', '--yes'], fakeWorld({ cancelCode: 15 }));
+  assert.equal(r.code, 3);
+  assert.match(r.stderr, /0 removed/);
+  assert.match(r.stderr, /3 refused by Steam.*15.*AccessDenied/s);
+  assert.equal(r.world.licenses.length, 5);
+});
+
+test('says so when there are no demos', async () => {
+  const world = fakeWorld();
+  world.licenses = world.licenses.filter((l) => l.package_id >= 53);
+  const r = await run(['remove', '--yes'], world);
+  assert.equal(r.code, 0);
+  assert.match(r.stderr, /No demos/);
+  assert.deepEqual(world.cancelled, []);
+});
+
+test('a failed sign-in is one clear line and exit code 1', async () => {
+  const world = fakeWorld();
+  world.steam.signInWithQr = async () => { throw new Error('Nobody approved the sign-in in time.'); };
+  const r = await run(['scan'], world);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /Nobody approved the sign-in in time/);
+  assert.doesNotMatch(r.stderr, /at .*\.js:\d+/); // no stack trace without --verbose
+});
+
+test('a connection lost during the scan is one clear line, not a crash', async () => {
+  const world = fakeWorld();
+  let user;
+  const realLogOn = world.steam.logOn;
+  world.steam.logOn = async () => { const s = await realLogOn(); user = s.user; return s; };
+  world.steam.fetchApps = () => new Promise(() => { setImmediate(() => user.emit('error', new Error('LoggedInElsewhere'))); });
+  const r = await run(['scan'], world);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /Lost the connection to Steam \(LoggedInElsewhere\)/);
+  assert.equal(r.stdout, '');
+});
+
+test('usage mistakes exit 2 with a pointer to --help', async () => {
+  for (const argv of [[], ['delete'], ['remove', '--limit', '0'], ['remove', '--limit', 'ten'], ['remove', '--rate', '50'], ['scan', '--nope']]) {
+    const r = await run(argv);
+    assert.equal(r.code, 2, argv.join(' '));
+    assert.match(r.stderr, /--help/, argv.join(' '));
+    assert.equal(r.world.signIns, 0);
+  }
+});
+
+test('--help explains both commands', async () => {
+  const r = await run(['--help']);
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /scan/);
+  assert.match(r.stdout, /remove/);
+  assert.match(r.stdout, /--limit/);
+});
+
+test('the real program starts: --version prints the package version', () => {
+  assert.equal(execFileSync(process.execPath, [BIN, '--version'], { encoding: 'utf8' }).trim(), version);
+});
+
+test('the real program exits 2 on an unknown command', () => {
+  const r = spawnSync(process.execPath, [BIN, 'delete'], { encoding: 'utf8' });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--help/);
+  assert.equal(r.stdout, '');
+});

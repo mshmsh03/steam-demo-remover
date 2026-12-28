@@ -1,0 +1,291 @@
+'use strict';
+
+const { parseArgs } = require('node:util');
+const { pickDemos } = require('./pick-demos');
+const { runQueue } = require('./run-queue');
+const { version } = require('../package.json');
+
+const HELP = `steam-demo-remover ${version}
+Remove every demo license from your Steam account.
+
+Usage:
+  steam-demo-remover scan [--json]
+  steam-demo-remover remove [--limit <n>] [--rate <n>] [--yes]
+
+Commands:
+  scan      List the demos on your account. Removes nothing.
+  remove    Remove the demos, after showing the count and asking you to type "yes".
+
+Options:
+  --limit <n>   remove: stop after n demos. Try 3 first.
+  --rate <n>    remove: calls to Steam per second, 1 to 10 (default 3).
+  --yes         remove: do not ask before removing.
+  --json        scan: print the whole list as JSON.
+  --verbose     One line per demo, and technical detail on errors.
+  -h, --help    Show this help.
+  -v, --version Show the version.
+
+You sign in by scanning a QR code with the Steam app on your phone. No password is
+typed and nothing is saved on this computer, so each run asks for a new scan.
+
+Examples:
+  steam-demo-remover scan
+  steam-demo-remover remove --limit 3
+  steam-demo-remover remove`;
+
+const EXIT = { OK: 0, FAILED: 1, USAGE: 2, STOPPED_BY_STEAM: 3 };
+const SAMPLE_SIZE = 10;
+const SETTLE_MS = 3000;
+const PROGRESS_EVERY_MS = 2000;
+
+class UsageError extends Error {}
+
+const count = (n) => n.toLocaleString('en-US');
+const plural = (n, one, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many}`;
+
+function duration(ms) {
+  const minutes = Math.round(ms / 60000);
+  if (minutes < 1) return `${Math.max(1, Math.round(ms / 1000))} s`;
+  if (minutes < 60) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+function wholeNumber(text, name, min, max) {
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < min || n > max) {
+    throw new UsageError(`--${name} must be a whole number from ${min} to ${max}, not "${text}".`);
+  }
+  return n;
+}
+
+function parse(argv) {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        limit: { type: 'string' },
+        rate: { type: 'string' },
+        yes: { type: 'boolean', default: false },
+        json: { type: 'boolean', default: false },
+        verbose: { type: 'boolean', default: false },
+        help: { type: 'boolean', short: 'h', default: false },
+        version: { type: 'boolean', short: 'v', default: false },
+      },
+    });
+  } catch (err) {
+    // Node appends advice about positional arguments that does not apply here.
+    throw new UsageError(err.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION' ? `${err.message.split('. ')[0]}.` : err.message);
+  }
+  const { values, positionals } = parsed;
+  if (values.help || values.version) return values;
+  if (positionals.length !== 1 || !['scan', 'remove'].includes(positionals[0])) {
+    throw new UsageError(positionals.length ? `Unknown command "${positionals.join(' ')}".` : 'Say what to do: scan or remove.');
+  }
+  return {
+    ...values,
+    command: positionals[0],
+    limit: values.limit === undefined ? Infinity : wholeNumber(values.limit, 'limit', 1, 10_000_000),
+    rate: values.rate === undefined ? 3 : wholeNumber(values.rate, 'rate', 1, 10),
+  };
+}
+
+async function readAccount(steam, user, licenses, err) {
+  const ownId = user.steamID.accountid;
+  const packageIds = [...new Set(licenses.filter((l) => Number(l.owner_id) === Number(ownId)).map((l) => Number(l.package_id)))];
+
+  const progress = (label) => {
+    let last = 0;
+    return (done, total) => {
+      if (done === total || Date.now() - last > PROGRESS_EVERY_MS) {
+        last = Date.now();
+        err(`  ${label}: ${count(done)} of ${count(total)}`);
+      }
+    };
+  };
+  const packages = await steam.fetchPackages(user, packageIds, progress('Packages'));
+  const appIds = [...new Set(Object.values(packages).flatMap((p) => p?.appids ?? []))];
+  const apps = await steam.fetchApps(user, appIds, progress('Apps'));
+  return pickDemos({ ownAccountId: ownId, licenses, packages, apps });
+}
+
+function describe(found) {
+  const { targets, kept } = found;
+  const lines = [`${plural(targets.length, 'demo')} can be removed.`];
+  for (const t of targets.slice(0, SAMPLE_SIZE)) lines.push(`  ${t.name}`);
+  if (targets.length > SAMPLE_SIZE) lines.push(`  ...and ${count(targets.length - SAMPLE_SIZE)} more (scan --json lists them all)`);
+
+  const left = [];
+  if (kept.notDemo) left.push(`  ${plural(kept.notDemo, 'app')} that Steam does not call a demo`);
+  if (kept.bundled.length) left.push(`  ${plural(kept.bundled.length, 'demo')} tied to a paid or mixed package`);
+  if (kept.unknown) left.push(`  ${plural(kept.unknown, 'app')} Steam gave no details for`);
+  if (kept.borrowedLicenses) left.push(`  ${plural(kept.borrowedLicenses, 'license')} shared with you by someone else`);
+  if (left.length) lines.push('', 'Left alone:', ...left);
+  return lines.join('\n');
+}
+
+async function removeDemos({ steam, user, licenses, found, opts, deps }) {
+  const { err, sleep } = deps;
+  const { targets } = found;
+  const planned = Math.min(opts.limit, targets.length);
+
+  if (!opts.yes) {
+    const answer = await deps.confirm(
+      `\nRemove ${plural(planned, 'demo')} from your Steam account?\n`
+      + 'This cannot be undone here, but a demo can be added again from its store page.\n'
+      + 'Type yes to go on: ',
+    );
+    if (answer.trim().toLowerCase() !== 'yes') {
+      err('Nothing was removed.');
+      return EXIT.OK;
+    }
+  }
+
+  // Steam sends the license list again when it changes; that list is the proof of removal.
+  let owned = new Set(licenses.map((l) => Number(l.package_id)));
+  user.on('licenses', (list) => { owned = new Set(list.map((l) => Number(l.package_id))); });
+  const isGone = (t) => t.packages.every((id) => !owned.has(id));
+
+  let lostConnection = null;
+  let interrupted = false;
+  user.on('error', (e) => { lostConnection = e; });
+  deps.onInterrupt(() => {
+    interrupted = true;
+    err('\nStopping after the current demo...');
+  });
+
+  const started = Date.now();
+  const tried = [];
+  let removedSoFar = 0;
+  let lastProgress = 0;
+  err(`\nRemoving ${plural(planned, 'demo')}, about ${opts.rate} per second. Ctrl+C stops safely.`);
+
+  const result = await runQueue({
+    targets,
+    remove: (appid) => steam.cancelLicenseForApp(user, appid),
+    sleep,
+    perSecond: opts.rate,
+    limit: opts.limit,
+    isGone,
+    shouldStop: () => interrupted || !!lostConnection,
+    onSlowDown: (waitMs) => err(`  Steam says slow down. Waiting ${duration(waitMs)}, then trying again.`),
+    onResult: (target, outcome, code) => {
+      if (outcome !== 'already-gone') tried.push(target);
+      if (outcome === 'removed') removedSoFar++;
+      if (opts.verbose) {
+        const why = outcome === 'refused' || outcome === 'failed' ? ` (Steam code ${code}: ${steam.resultName(code)})` : '';
+        err(`  ${outcome.padEnd(12)} ${target.name}${why}`);
+      } else if (Date.now() - lastProgress > PROGRESS_EVERY_MS) {
+        lastProgress = Date.now();
+        const perSecond = removedSoFar / ((Date.now() - started) / 1000);
+        const left = planned - tried.length;
+        const eta = perSecond > 0 ? `, about ${duration((left / perSecond) * 1000)} left` : '';
+        err(`  ${count(removedSoFar)} of ${count(planned)} removed${eta}`);
+      }
+    },
+  });
+
+  if (result.removed > 0) await sleep(SETTLE_MS);
+  const gone = tried.filter(isGone).length;
+  const refusedTotal = Object.values(result.refused).reduce((a, b) => a + b, 0);
+
+  err(`\nFinished in ${duration(Date.now() - started)}.`);
+  err(`  ${count(result.removed)} removed (Steam answered OK)`);
+  if (tried.length) {
+    err(`  ${count(gone)} of the ${count(tried.length)} tried are gone from your license list`);
+    if (gone < result.removed) err('  Steam can be slow to update that list: run scan in a minute to check.');
+  }
+  if (result.alreadyGone) err(`  ${count(result.alreadyGone)} were already gone`);
+  if (refusedTotal) {
+    const codes = Object.entries(result.refused).map(([code, n]) => `${count(n)} with code ${code} ${steam.resultName(Number(code))}`).join(', ');
+    err(`  ${count(refusedTotal)} refused by Steam: ${codes}`);
+  }
+  if (result.failed) err(`  ${count(result.failed)} got no answer from Steam`);
+
+  const leftOver = targets.length - gone - result.alreadyGone;
+  if (lostConnection) {
+    err(`\nLost the connection to Steam (${lostConnection.message}). Run remove again to carry on.`);
+    return EXIT.FAILED;
+  }
+  const noneWorked = result.removed === 0 && refusedTotal + result.failed > 0;
+  if (result.stopped === 'nothing-works' || noneWorked) {
+    err(noneWorked
+      ? '\nSteam removed none of the demos it was asked about.'
+      : '\nStopped: Steam refused or ignored 10 demos in a row, so going on would not help.');
+    err('Run again with --verbose --limit 10 to see the reason for each.');
+    return EXIT.STOPPED_BY_STEAM;
+  }
+  if (result.stopped === 'rate-limited') {
+    err('\nStopped: Steam kept saying slow down. Wait an hour, then run remove again. It carries on where it stopped.');
+    return EXIT.STOPPED_BY_STEAM;
+  }
+  if (leftOver > 0) err(`\n${plural(leftOver, 'demo')} still on the account. Run remove again to carry on.`);
+  return EXIT.OK;
+}
+
+/**
+ * Run the program. Everything outside this process (Steam, the terminal, the clock)
+ * comes in through `deps`, so tests can run the whole flow with a pretend account.
+ * Resolves with the exit code.
+ */
+async function main(argv, deps) {
+  const { out, err } = deps;
+  let opts;
+  try {
+    opts = parse(argv);
+  } catch (e) {
+    if (!(e instanceof UsageError)) throw e;
+    err(`${e.message}\nRun steam-demo-remover --help to see how to use it.`);
+    return EXIT.USAGE;
+  }
+  if (opts.help) { out(HELP); return EXIT.OK; }
+  if (opts.version) { out(version); return EXIT.OK; }
+  if (opts.command === 'remove' && !opts.yes && !deps.isTTY) {
+    err('remove asks you to type "yes" first, and there is no keyboard here. Add --yes to run it unattended.\nRun steam-demo-remover --help to see how to use it.');
+    return EXIT.USAGE;
+  }
+
+  const { steam } = deps; // read late: loading the Steam library is slow, and --help does not need it
+  let user;
+  try {
+    err('Sign in: open the Steam app on your phone, tap the shield, then scan this code.');
+    const token = await steam.signInWithQr({
+      onQr: deps.showQr,
+      onScanned: () => err('Scanned. Now approve the sign-in on your phone.'),
+    });
+    const session = await steam.logOn(token);
+    user = session.user;
+    err(`Signed in. Reading ${plural(session.licenses.length, 'license')}...`);
+
+    // steam-user reports a connection it cannot recover as an 'error' event.
+    const lost = new Promise((_, reject) => {
+      user.once('error', (e) => reject(new Error(`Lost the connection to Steam (${e.message}). Run the command again.`)));
+    });
+    lost.catch(() => {}); // only matters while the scan is running
+    const found = await Promise.race([readAccount(steam, user, session.licenses, err), lost]);
+
+    if (opts.command === 'scan') {
+      if (opts.json) {
+        out(JSON.stringify({ demos: found.targets, kept: found.kept, ownLicenses: found.ownLicenses }, null, 2));
+      } else {
+        out(`${describe(found)}\n\nNothing was removed. To try it on three:  steam-demo-remover remove --limit 3`);
+      }
+      return EXIT.OK;
+    }
+
+    err(`\n${describe(found)}`);
+    if (!found.targets.length) {
+      err('\nNo demos to remove.');
+      return EXIT.OK;
+    }
+    return await removeDemos({ steam, user, licenses: session.licenses, found, opts, deps });
+  } catch (e) {
+    err(opts.verbose ? e.stack : e.message);
+    return EXIT.FAILED;
+  } finally {
+    if (user) user.logOff();
+  }
+}
+
+module.exports = { main, EXIT };
