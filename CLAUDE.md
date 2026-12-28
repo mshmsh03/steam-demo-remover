@@ -23,5 +23,6 @@ A Node command-line tool that removes demo licenses from a Steam account. Read `
 - Never run `remove` against a real account to test. Use the pretend account in `test/cli.test.js`. An anonymous Steam session (`logOn({anonymous: true})`) is enough to check the read side for real.
 - Steam replaces the QR code about every 20 seconds (measured). Treat an old code as dead: that is the likely reason the first real scan failed, though it was not tested on its own. `steam-session` (pinned) reports the new link only in its `debug` event, as `('poll response', { newChallengeUrl })`. Re-check that before bumping it. A test that calls `signInWithQr` must pass its own `session`, or it goes to real Steam.
 - Steam refuses to remove a license that carries its `Expired` flag (8 in `license.flags`): the call answers 8, InvalidParam. `pick-demos.js` leaves those out. Flag 512 (`RegionRestrictionExpired`) is on almost every license and changes nothing.
+- `overrides` in `package.json` replace two packages under `steam-user` that have security advisories (`adm-zip`, `steam-appticket`). The tool uses neither. See `docs/decisions.md` before changing them, and drop them once `steam-user` updates.
 - No sign-in token is saved anywhere, by design.
 - Messages go to stderr, data (`scan`, `--json`) to stdout.
