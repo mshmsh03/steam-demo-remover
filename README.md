@@ -15,7 +15,9 @@ Version 1 was a script you pasted into the browser console. It worked, but it wa
 | Removing | The website's `removelicense` endpoint, which Steam holds to about one removal every 10 minutes | The Steam client's own `CancelLicenseForApp` call |
 | Picking up after a stop | A saved queue in the browser | Nothing to save. Every run reads the live list, so what is gone is simply not on it |
 
-**About the removal speed.** The scan speed above is measured. The removal speed on a large account has not been measured yet. What is known: the call answers in under half a second, [ArchiSteamFarm](https://github.com/JustArchiNET/ArchiSteamFarm) uses the same call for its `rmlicense` command, and [another project](https://github.com/qiushanlin4/steam-license-cleaner) reports 7–13 removals per second with it. This tool sends 3 per second by default. Run `remove --limit 3` first and see what your account does.
+**What is measured, and what is not.** On a real account the scan time above is measured, and so is the removal call itself: Steam removed 3 of 3 demos with a normal license, and all 3 were gone from the license list afterwards. The speed of a long run is not measured yet. [ArchiSteamFarm](https://github.com/JustArchiNET/ArchiSteamFarm) uses the same call for its `rmlicense` command, and [another project](https://github.com/qiushanlin4/steam-license-cleaner) reports 7–13 removals per second with it. This tool sends 3 per second by default. Run `remove --limit 3` first and see what your account does.
+
+**Expired licenses cannot be removed.** Steam marks some demo licenses as expired, and it refuses to remove those: 6 of 6 tried came back with code `8` (InvalidParam). The tool counts them in `scan`, lists them in `scan --json`, and does not send them to Steam. On the account this was tested on, 4,122 of 7,258 demos were expired.
 
 ## What you need
 
@@ -72,6 +74,7 @@ A demo is removed only when all of these are true:
 - Those packages hold nothing but demos. A demo that comes inside a package with a game, DLC or tool is left alone, because removing it would take the rest with it.
 - The license is yours. Licenses lent to you through family sharing are ignored.
 - Steam returned details for it. Anything Steam gave no details for is left alone.
+- Steam has not marked the license expired. It refuses to remove those, so the tool does not ask.
 
 `scan` shows what would be removed and what is left alone, and why. `remove` shows the same, then waits for you to type `yes`.
 
@@ -88,6 +91,7 @@ The tool reads the result code Steam returns for each call.
 | `1` OK | Removed | Next demo |
 | `84` RateLimitExceeded, `25` LimitExceeded | Slow down | Waits 30 seconds, then longer each time up to 15 minutes, and retries the same demo. Gives up the run after 12 waits in a row |
 | `3`, `10`, `16`, `20`, or no answer | Steam could not be reached | Retries the same demo up to 5 times, 10 seconds apart |
+| `8` InvalidParam | Steam will not remove this license. Seen for every expired license tried | Counts it by code and moves on |
 | Anything else | Steam refused this license | Counts it by code and moves on |
 
 If 10 demos in a row are refused or get no answer, the run stops rather than work through the whole list for nothing. `--verbose` shows the code for each demo.
@@ -100,6 +104,7 @@ Version 1 is kept in [`legacy/browser-script.js`](legacy/browser-script.js). It 
 
 ## Limits
 
+- Demos whose license Steam has marked expired stay on the account. The website's Remove link was not tried on them; another project reports that no route removes them.
 - Old demos that their developers published as type `Game` are not picked up. The legacy script matches by title and will find those.
 - The removal call is not a public, documented API. Steam can change it. The tool pins the exact version of the [steam-user](https://github.com/DoctorMcKay/node-steam-user) library it was tested with.
 

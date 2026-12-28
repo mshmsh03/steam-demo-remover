@@ -25,6 +25,14 @@
 - **3 calls per second by default.** Slower than the 7–13 per second another project reports, on purpose, until measured on a real account.
 - **The browser script moved to `legacy/browser-script.js`**, unchanged.
 
+## 2026-12-28: Steam refuses expired licenses (found on the first real removal)
+
+The first three demos tried, the three with the lowest app ids, all came back with code 8 (InvalidParam). A read of the license list showed why: their licenses carry Steam's `Expired` flag (8). Tried on the same account, one sign-in: 3 more expired licenses, 3 refusals; 3 licenses without the flag, 3 removed and gone from the live list.
+
+- **Expired licenses are left out of the removal list** and counted in `scan` with the reason. Otherwise a run starts with the oldest demos, meets ten refusals in a row and stops before it reaches one it can remove.
+- **No option to try them anyway.** Six of six were refused, and another project reports the same for every route it tried. Add one if Steam is ever seen removing an expired license.
+- **Not tried:** the website's Remove link on an expired license.
+
 ## 2026-12-28: The QR code would not scan (found on the first real try)
 
 Measured against real Steam: the QR link is replaced about every 21 seconds. The tool drew only the first one, so the code on screen was most likely dead before a phone could reach it. (The swap is measured. That an old code is refused was not tested on its own.)

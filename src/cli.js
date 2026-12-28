@@ -123,6 +123,7 @@ function describe(found) {
   const left = [];
   if (kept.notDemo) left.push(`  ${plural(kept.notDemo, 'app')} that Steam does not call a demo`);
   if (kept.bundled.length) left.push(`  ${plural(kept.bundled.length, 'demo')} tied to a paid or mixed package`);
+  if (kept.expired.length) left.push(`  ${plural(kept.expired.length, 'demo')} Steam has marked expired (Steam refuses to remove those)`);
   if (kept.unknown) left.push(`  ${plural(kept.unknown, 'app')} Steam gave no details for`);
   if (kept.borrowedLicenses) left.push(`  ${plural(kept.borrowedLicenses, 'license')} shared with you by someone else`);
   if (left.length) lines.push('', 'Left alone:', ...left);

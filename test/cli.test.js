@@ -211,3 +211,18 @@ test('the real program exits 2 on an unknown command', () => {
   assert.match(r.stderr, /--help/);
   assert.equal(r.stdout, '');
 });
+
+test('demos with an expired license are counted, explained and never sent to Steam', async () => {
+  const world = fakeWorld();
+  world.licenses.find((l) => l.package_id === world.licenses[0].package_id).flags = 8; // Steam's "expired" mark
+  const expiredApp = world.packages[world.licenses[0].package_id].appids[0];
+
+  const scan = await run(['scan'], world);
+  assert.match(scan.stdout, /1 demo Steam has marked expired/);
+  assert.match(scan.stdout, /refuses to remove/);
+
+  const removal = await run(['remove', '--yes'], world);
+  assert.equal(removal.code, 0);
+  assert.ok(world.cancelled.length > 0);
+  assert.ok(!world.cancelled.includes(expiredApp), 'the expired demo was not sent to Steam');
+});

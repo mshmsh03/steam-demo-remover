@@ -130,3 +130,47 @@ test('returns targets sorted by app id and counts what it read', () => {
   assert.deepEqual(appIds(r), [700, 900]);
   assert.equal(r.ownLicenses, 3);
 });
+
+// Steam's license flags. Almost every license carries REGION_RESTRICTION_EXPIRED; it changes nothing.
+const EXPIRED = 8;
+const REGION_RESTRICTION_EXPIRED = 512;
+const flagged = (package_id, flags) => ({ ...license(package_id), flags });
+
+test('leaves a demo alone when Steam has marked its license expired', () => {
+  const r = pick({
+    licenses: [flagged(50, REGION_RESTRICTION_EXPIRED), flagged(51, REGION_RESTRICTION_EXPIRED | EXPIRED)],
+    packages: {
+      50: { billingtype: FREE_ON_DEMAND, appids: [700] },
+      51: { billingtype: FREE_ON_DEMAND, appids: [701] },
+    },
+    apps: {
+      700: { type: 'Demo', name: 'Space Cats Demo' },
+      701: { type: 'Demo', name: 'Old Dogs Demo' },
+    },
+  });
+  assert.deepEqual(appIds(r), [700]);
+  assert.deepEqual(r.kept.expired, [{ appid: 701, name: 'Old Dogs Demo' }]);
+});
+
+test('one expired license among those that grant a demo keeps it out', () => {
+  const r = pick({
+    licenses: [flagged(50, 0), flagged(51, EXPIRED)],
+    packages: {
+      50: { billingtype: FREE_ON_DEMAND, appids: [700] },
+      51: { billingtype: NO_COST, appids: [700] },
+    },
+    apps: { 700: { type: 'Demo', name: 'Space Cats Demo' } },
+  });
+  assert.deepEqual(appIds(r), []);
+  assert.deepEqual(r.kept.expired, [{ appid: 700, name: 'Space Cats Demo' }]);
+});
+
+test('a demo tied to a paid package is reported as that, expired or not', () => {
+  const r = pick({
+    licenses: [flagged(50, EXPIRED)],
+    packages: { 50: { billingtype: PAID_ONCE, appids: [700] } },
+    apps: { 700: { type: 'Demo', name: 'Space Cats Demo' } },
+  });
+  assert.deepEqual(r.kept.bundled, [{ appid: 700, name: 'Space Cats Demo' }]);
+  assert.deepEqual(r.kept.expired, []);
+});
