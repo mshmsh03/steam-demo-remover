@@ -241,7 +241,7 @@ test('scan says a game named Demo is left alone, and how to pick it', async () =
   const r = await run(['scan'], worldWithNamedDemo());
   assert.equal(r.code, 0);
   assert.match(r.stdout, /3 demos can be removed/);
-  assert.match(r.stdout, /Left alone:[\s\S]*1 free game with "Demo" in its name[\s\S]*--named/);
+  assert.match(r.stdout, /Left alone:[\s\S]*1 free game named as a demo or trial[\s\S]*--named/);
   assert.doesNotMatch(r.stdout, /Space Cats Demo/);
 });
 
@@ -249,7 +249,7 @@ test('scan --named lists every game picked by name', async () => {
   const r = await run(['scan', '--named'], worldWithNamedDemo());
   assert.equal(r.code, 0);
   assert.match(r.stdout, /3 demos can be removed/);
-  assert.match(r.stdout, /1 free game with "Demo" in its name can be removed too[\s\S]*Space Cats Demo/);
+  assert.match(r.stdout, /1 free game named as a demo or trial can be removed too[\s\S]*Space Cats Demo/);
   assert.match(r.stdout, /Nothing was removed/);
   assert.deepEqual(r.world.cancelled, []);
 });
@@ -302,4 +302,67 @@ test('remove --named works when the account has only games named Demo left', asy
 test('--help explains --named', async () => {
   const r = await run(['--help']);
   assert.match(r.stdout, /--named/);
+});
+
+// A demo that Steam calls a demo, in a free package together with its own add-on.
+function worldWithAddonDemo(options) {
+  const world = fakeWorld(options);
+  world.licenses.push({ package_id: 55, owner_id: ME });
+  world.packages[55] = { billingtype: 12, appids: [710, 760] };
+  world.apps[710] = { type: 'Demo', name: 'Road Trip Trial' };
+  world.apps[760] = { type: 'DLC', name: 'Road Trip Trial - Activation' };
+  return world;
+}
+
+test('scan says a demo with add-ons is left alone, and how to pick it', async () => {
+  const r = await run(['scan'], worldWithAddonDemo());
+  assert.match(r.stdout, /3 demos can be removed/);
+  assert.match(r.stdout, /Left alone:[\s\S]*1 demo that shares a free package with add-ons only[\s\S]*--with-addons/);
+  assert.doesNotMatch(r.stdout, /Road Trip Trial/);
+});
+
+test('scan --with-addons lists each demo with the add-ons that would go too', async () => {
+  const r = await run(['scan', '--with-addons'], worldWithAddonDemo());
+  assert.match(r.stdout, /1 demo that shares a free package with add-ons only can be removed too[\s\S]*Road Trip Trial \(with: Road Trip Trial - Activation\)/);
+  assert.deepEqual(r.world.cancelled, []);
+  const json = JSON.parse((await run(['scan', '--json'], worldWithAddonDemo())).stdout);
+  assert.deepEqual(json.withAddons, [{ appid: 710, name: 'Road Trip Trial', packages: [55], addons: ['Road Trip Trial - Activation'] }]);
+});
+
+test('remove without --with-addons never sends a demo that has add-ons', async () => {
+  const r = await run(['remove', '--yes'], worldWithAddonDemo());
+  assert.deepEqual(r.world.cancelled, [700, 701, 702]);
+  assert.ok(r.world.licenses.some((l) => l.package_id === 55));
+});
+
+test('remove --with-addons --named says what each kind is before asking, then removes all of them', async () => {
+  const world = worldWithAddonDemo();
+  world.licenses.push({ package_id: 54, owner_id: ME });
+  world.packages[54] = { billingtype: 12, appids: [801] };
+  world.apps[801] = { type: 'Game', name: 'Space Cats: Free Trial' };
+  let asked = '';
+  const stderr = [];
+  const code = await main(['remove', '--with-addons', '--named'], {
+    steam: world.steam,
+    out: () => {},
+    err: (s) => stderr.push(s),
+    qrDisplay: async () => ({ show() {}, scanned() {}, done() {} }),
+    confirm: async (question) => { asked = `${stderr.join('\n')}\n${question}`; return 'yes'; },
+    isTTY: true,
+    sleep: async () => {},
+    onInterrupt: () => {},
+  });
+  assert.equal(code, 0);
+  assert.match(asked, /Road Trip Trial \(with: Road Trip Trial - Activation\)/);
+  assert.match(asked, /Space Cats: Free Trial/);
+  assert.match(asked, /Remove 5 demos/);
+  assert.match(asked, /1 of them comes with add-ons that go too/);
+  assert.match(asked, /1 of them is a game Steam does not call a demo/);
+  assert.deepEqual(world.cancelled, [700, 701, 702, 710, 801]);
+  assert.deepEqual(world.licenses.map((l) => l.package_id), [53, 60]);
+});
+
+test('--help explains --with-addons', async () => {
+  const r = await run(['--help']);
+  assert.match(r.stdout, /--with-addons/);
 });

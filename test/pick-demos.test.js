@@ -188,7 +188,7 @@ test('by name: "Demo" must stand as its own word', () => {
   for (const name of ['Ghostrunner Demo', 'El Culto(Demo)', 'PITCH-HIT : DEMO', 'Trash TV (demo)', 'Seance: The Unquiet (Demo 1)', 'Harvest Island: Demo', 'Power of Ten - Demo', 'Danganronpa V3: Killing Harmony Demo Ver.']) {
     assert.deepEqual(namedIds(freeGame(name)), [700], name);
   }
-  for (const name of ['Demon Core', 'Demolition', 'Eudemons Online', "Darwin's Demons", 'The will of a single Tale [DEMOver.]', 'Demo2 Racing', 'Space Cats: Prologue']) {
+  for (const name of ['Demon Core', 'Demolition', 'Eudemons Online', "Darwin's Demons", 'Demo2 Racing', 'Space Cats: Prologue']) {
     const r = freeGame(name);
     assert.deepEqual(namedIds(r), [], name);
     assert.equal(r.kept.notDemo, 1, name);
@@ -261,4 +261,68 @@ test('by name: sorted by app id, and listed once when two free packages grant it
     { appid: 700, name: 'A Demo', packages: [51, 52] },
     { appid: 900, name: 'C Demo', packages: [50] },
   ]);
+});
+
+test('by name: a trial version counts, a game with Trial in its own title does not', () => {
+  for (const name of ['Hacker Simulator: Free Trial', 'Monster Hunter Stories 2: Wings of Ruin Trial Version', 'PRO EVOLUTION SOCCER 2017 TRIAL EDITION', '心の闇の先に Trial VersionⅡ', 'Test Tube Titans: Taster Trial', 'Taimanin Asagi 1: Trial／対魔忍アサギ・体験版', 'のり男子っ‼【体験版】', 'The will of a single Tale【DEMOver.】']) {
+    assert.deepEqual(namedIds(freeGame(name)), [700], name);
+  }
+  for (const name of ["Hunter's Trial", 'Trial of the Towers', 'Vampire on Trial', 'Jack Axe: The Trial', 'Toki Time Trial', 'BioGun: Clinical Trial', 'Trials Rising', 'Free Trials of Fire']) {
+    const r = freeGame(name);
+    assert.deepEqual(namedIds(r), [], name);
+    assert.equal(r.kept.notDemo, 1, name);
+  }
+});
+
+// Demos that come in a free package together with add-ons (DLC) and nothing else.
+test('with add-ons: a demo whose free package also holds only add-ons is offered apart, with what goes along', () => {
+  const r = pick({
+    licenses: [license(50)],
+    packages: { 50: { billingtype: FREE_ON_DEMAND, appids: [700, 750] } },
+    apps: { 700: { type: 'Demo', name: 'Road Trip Trial' }, 750: { type: 'DLC', name: 'Road Trip Trial - Activation' } },
+  });
+  assert.deepEqual(appIds(r), []);
+  assert.deepEqual(r.withAddons, [{ appid: 700, name: 'Road Trip Trial', packages: [50], addons: ['Road Trip Trial - Activation'] }]);
+  assert.deepEqual(r.kept.bundled, []);
+  assert.equal(r.kept.notDemo, 1); // the add-on itself is not a demo
+});
+
+test('with add-ons: not when the package holds a game, is paid, is expired or has an app without details', () => {
+  const r = pick({
+    licenses: [license(50), license(51), flagged(52, EXPIRED), license(53), license(54), license(55)],
+    packages: {
+      50: { billingtype: FREE_ON_DEMAND, appids: [700, 750, 800] }, // a full game rides along
+      51: { billingtype: PAID_ONCE, appids: [701, 751] }, // bought
+      52: { billingtype: FREE_ON_DEMAND, appids: [702, 752] }, // expired
+      53: { billingtype: FREE_ON_DEMAND, appids: [703, 753] }, // 753 has no details
+      54: { billingtype: FREE_ON_DEMAND, appids: [704, 754] }, // fine on its own...
+      55: { billingtype: PAID_ONCE, appids: [704, 801] }, // ...but the demo is also part of something bought
+    },
+    apps: {
+      700: { type: 'Demo', name: 'A Demo' }, 750: { type: 'DLC', name: 'A add-on' }, 800: { type: 'Game', name: 'A' },
+      701: { type: 'Demo', name: 'B Demo' }, 751: { type: 'DLC', name: 'B add-on' },
+      702: { type: 'Demo', name: 'C Demo' }, 752: { type: 'DLC', name: 'C add-on' },
+      703: { type: 'Demo', name: 'D Demo' },
+      704: { type: 'Demo', name: 'E Demo' }, 754: { type: 'DLC', name: 'E add-on' }, 801: { type: 'Game', name: 'E' },
+    },
+  });
+  assert.deepEqual(r.withAddons, []);
+  assert.deepEqual(appIds(r), []);
+  assert.deepEqual(r.kept.bundled.map((b) => b.appid), [700, 701, 702, 703, 704]);
+});
+
+test('with add-ons: a demo alone in a free package stays an ordinary pick', () => {
+  const r = pick({
+    licenses: [license(50), license(51)],
+    packages: {
+      50: { billingtype: FREE_ON_DEMAND, appids: [700] },
+      51: { billingtype: FREE_ON_DEMAND, appids: [701, 750, 751] },
+    },
+    apps: {
+      700: { type: 'Demo', name: 'A Demo' },
+      701: { type: 'Demo', name: 'B Demo' }, 750: { type: 'DLC', name: 'B textures' }, 751: { type: 'dlc', name: 'B key' },
+    },
+  });
+  assert.deepEqual(appIds(r), [700]);
+  assert.deepEqual(r.withAddons, [{ appid: 701, name: 'B Demo', packages: [51], addons: ['B textures', 'B key'] }]);
 });

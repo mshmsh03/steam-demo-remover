@@ -9,16 +9,19 @@ const HELP = `steam-demo-remover ${version}
 Remove every demo license from your Steam account.
 
 Usage:
-  steam-demo-remover scan [--named] [--json]
-  steam-demo-remover remove [--named] [--limit <n>] [--rate <n>] [--yes]
+  steam-demo-remover scan [--named] [--with-addons] [--json]
+  steam-demo-remover remove [--named] [--with-addons] [--limit <n>] [--rate <n>] [--yes]
 
 Commands:
   scan      List the demos on your account. Removes nothing.
   remove    Remove the demos, after showing the count and asking you to type "yes".
 
 Options:
-  --named       Also pick free games with the word "Demo" in their name. Steam does
-                not call those demos, so read the list scan --named prints first.
+  --named       Also pick free games whose name says demo or trial version ("Demo",
+                "Free Trial", "Trial Version"). Steam does not call those demos,
+                so read the list scan --named prints first.
+  --with-addons Also pick demos that come in a free package together with add-ons
+                (DLC) and nothing else. The add-ons are removed with the demo.
   --limit <n>   remove: stop after n demos. Try 3 first.
   --rate <n>    remove: the most calls to Steam per second, 1 to 10 (default 3).
   --yes         remove: do not ask before removing.
@@ -70,6 +73,7 @@ function parse(argv) {
       allowPositionals: true,
       options: {
         named: { type: 'boolean', default: false },
+        'with-addons': { type: 'boolean', default: false },
         limit: { type: 'string' },
         rate: { type: 'string' },
         yes: { type: 'boolean', default: false },
@@ -93,6 +97,7 @@ function parse(argv) {
     ...values,
     command: positionals[0],
     browser: !values['no-browser'],
+    withAddons: values['with-addons'],
     limit: values.limit === undefined ? Infinity : wholeNumber(values.limit, 'limit', 1, 10_000_000),
     rate: values.rate === undefined ? 3 : wholeNumber(values.rate, 'rate', 1, 10),
   };
@@ -117,22 +122,31 @@ async function readAccount(steam, user, licenses, err) {
   return pickDemos({ ownAccountId: ownId, licenses, packages, apps });
 }
 
-function describe(found, pickNamed) {
-  const { targets, named, kept } = found;
+function describe(found, pick) {
+  const { targets, named, withAddons, kept } = found;
   const lines = [`${plural(targets.length, 'demo')} can be removed.`];
   for (const t of targets.slice(0, SAMPLE_SIZE)) lines.push(`  ${t.name}`);
   if (targets.length > SAMPLE_SIZE) lines.push(`  ...and ${count(targets.length - SAMPLE_SIZE)} more (scan --json lists them all)`);
 
+  // A removal takes the add-ons along, so every one is shown with what goes too.
+  const oneShared = withAddons.length === 1;
+  const demosWithAddons = `${plural(withAddons.length, 'demo')} that ${oneShared ? 'shares' : 'share'} a free package with add-ons only`;
+  if (pick.withAddons && withAddons.length) {
+    lines.push('', `${demosWithAddons} can be removed too. ${oneShared ? 'Its' : 'Their'} add-ons go with ${oneShared ? 'it' : 'them'}, so read the list:`);
+    for (const t of withAddons) lines.push(`  ${t.name} (with: ${t.addons.join(', ')})`);
+  }
+
   // Picked by name, not by Steam's own label, so every one is shown: this list is the check.
   const one = named.length === 1;
-  const gamesNamedDemo = `${plural(named.length, 'free game')} with "Demo" in ${one ? 'its' : 'their'} name`;
-  if (pickNamed && named.length) {
+  const gamesNamedDemo = `${plural(named.length, 'free game')} named as a demo or trial`;
+  if (pick.named && named.length) {
     lines.push('', `${gamesNamedDemo} can be removed too. Steam does not call ${one ? 'it a demo' : 'them demos'}, so read the list:`);
     for (const t of named) lines.push(`  ${t.name}`);
   }
 
   const left = [];
-  if (!pickNamed && named.length) left.push(`  ${gamesNamedDemo}, which Steam does not call ${one ? 'a demo' : 'demos'} (add --named to pick ${one ? 'it' : 'them'} too)`);
+  if (!pick.withAddons && withAddons.length) left.push(`  ${demosWithAddons} (add --with-addons to pick ${oneShared ? 'it' : 'them'} too)`);
+  if (!pick.named && named.length) left.push(`  ${gamesNamedDemo}, which Steam does not call ${one ? 'a demo' : 'demos'} (add --named to pick ${one ? 'it' : 'them'} too)`);
   if (kept.notDemo) left.push(`  ${plural(kept.notDemo, 'app')} that Steam does not call a demo`);
   if (kept.bundled.length) left.push(`  ${plural(kept.bundled.length, 'demo')} tied to a paid or mixed package`);
   if (kept.expired.length) left.push(`  ${plural(kept.expired.length, 'demo')} Steam has marked expired (Steam refuses to remove those)`);
@@ -142,14 +156,18 @@ function describe(found, pickNamed) {
   return lines.join('\n');
 }
 
-async function removeDemos({ steam, user, licenses, targets, byName, opts, deps }) {
+async function removeDemos({ steam, user, licenses, targets, extra, opts, deps }) {
   const { err, sleep } = deps;
   const planned = Math.min(opts.limit, targets.length);
-  const plannedByName = Math.max(0, planned - (targets.length - byName)); // the ones picked by name come last
+  // The list runs in this order: plain demos, demos with add-ons, games picked by name.
+  const plain = targets.length - extra.withAddons - extra.byName;
+  const plannedWithAddons = Math.min(extra.withAddons, Math.max(0, planned - plain));
+  const plannedByName = Math.max(0, planned - plain - extra.withAddons);
 
   if (!opts.yes) {
     const answer = await deps.confirm(
       `\nRemove ${plural(planned, 'demo')} from your Steam account?\n`
+      + (plannedWithAddons ? `${count(plannedWithAddons)} of them ${plannedWithAddons === 1 ? 'comes' : 'come'} with add-ons that go too.\n` : '')
       + (plannedByName ? `${count(plannedByName)} of them ${plannedByName === 1 ? 'is a game Steam does not call a demo' : 'are games Steam does not call demos'}, picked by name.\n` : '')
       + 'This cannot be undone here, but a demo can be added again from its store page.\n'
       + 'Type yes to go on: ',
@@ -294,21 +312,23 @@ async function main(argv, deps) {
 
     if (opts.command === 'scan') {
       if (opts.json) {
-        out(JSON.stringify({ demos: found.targets, named: found.named, kept: found.kept, ownLicenses: found.ownLicenses }, null, 2));
+        out(JSON.stringify({ demos: found.targets, named: found.named, withAddons: found.withAddons, kept: found.kept, ownLicenses: found.ownLicenses }, null, 2));
       } else {
-        out(`${describe(found, opts.named)}\n\nNothing was removed. To try it on three:  steam-demo-remover remove ${opts.named ? '--named ' : ''}--limit 3`);
+        const flags = `${opts.named ? '--named ' : ''}${opts.withAddons ? '--with-addons ' : ''}`;
+        out(`${describe(found, opts)}\n\nNothing was removed. To try it on three:  steam-demo-remover remove ${flags}--limit 3`);
       }
       return EXIT.OK;
     }
 
-    err(`\n${describe(found, opts.named)}`);
+    err(`\n${describe(found, opts)}`);
+    const sharing = opts.withAddons ? found.withAddons : [];
     const byName = opts.named ? found.named : [];
-    const targets = [...found.targets, ...byName];
+    const targets = [...found.targets, ...sharing, ...byName];
     if (!targets.length) {
       err('\nNo demos to remove.');
       return EXIT.OK;
     }
-    return await removeDemos({ steam, user, licenses: session.licenses, targets, byName: byName.length, opts, deps });
+    return await removeDemos({ steam, user, licenses: session.licenses, targets, extra: { withAddons: sharing.length, byName: byName.length }, opts, deps });
   } catch (e) {
     err(opts.verbose ? e.stack : e.message);
     return EXIT.FAILED;

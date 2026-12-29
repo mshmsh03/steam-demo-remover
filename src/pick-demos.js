@@ -8,9 +8,19 @@ const EXPIRED = 8;
 
 const typeOf = (app) => (typeof app?.type === 'string' ? app.type.toLowerCase() : '');
 const isDemo = (app) => typeOf(app) === 'demo';
+const isAddon = (app) => typeOf(app) === 'dlc';
 
-// "Demo" as a word of its own: "Ghostrunner Demo" and "El Culto(Demo)", not "Demon Core" or "Demolition".
-const SAYS_DEMO = /(?<![\p{L}\p{N}])demo(?![\p{L}\p{N}])/iu;
+// A name that says demo or trial version.
+// "Demo" as a word of its own: "Ghostrunner Demo", "El Culto(Demo)" and "【DEMOver.】", not "Demon Core"
+// or "Demolition". "Trial" only next to a word that says it is a cut-down version: "Free Trial",
+// "Taster Trial", "Trial Version", "Trial Edition". On its own it is too often the game's real title
+// ("Hunter's Trial", "Trial of the Towers"). 体験版 is Japanese for trial version.
+const START = '(?<![\\p{L}\\p{N}])';
+const END = '(?![\\p{L}\\p{N}])';
+const SAYS_DEMO = new RegExp(
+  `${START}(?:demo|demover|(?:free|taster)\\s+trial)${END}|${START}trial\\s+(?:version|edition)|体験版`,
+  'iu',
+);
 const isGameNamedDemo = (app) => typeOf(app) === 'game' && SAYS_DEMO.test(app.name || '');
 
 /**
@@ -22,8 +32,12 @@ const isGameNamedDemo = (app) => typeOf(app) === 'game' && SAYS_DEMO.test(app.na
  * Steam has marked expired is left out too, because Steam refuses to remove those.
  *
  * Some demos were published as games, so Steam does not call them demos. Those are listed
- * apart, in `named`, for the caller to offer: a game with the word "Demo" in its name, where
+ * apart, in `named`, for the caller to offer: a game whose name says demo or trial version, where
  * every license of yours that grants it is a free package holding that one game and nothing else.
+ *
+ * Some demos come in a free package together with their add-ons (DLC). Those are listed apart
+ * too, in `withAddons`, each with the names of the add-ons a removal takes along: every license
+ * of yours that grants the demo is a free package, not expired, holding only demos and add-ons.
  *
  * @param {object} input
  * @param {number} input.ownAccountId - the signed-in account's id
@@ -49,9 +63,15 @@ function pickDemos({ ownAccountId, licenses, packages, apps }) {
     }
   }
   const holdsOnly = (packageId, appId) => packages[packageId].appids.length === 1 && Number(packages[packageId].appids[0]) === appId;
+  const holdsDemosAndAddons = (packageId) => isFree(packageId) && !expiredPackage.has(packageId)
+    && packages[packageId].appids.every((id) => isDemo(apps[id]) || isAddon(apps[id]));
+  const addonNames = (packageIds) => [...new Set(packageIds.flatMap((id) => packages[id].appids))]
+    .filter((id) => isAddon(apps[id]))
+    .map((id) => apps[id].name || `App ${id}`);
 
   const targets = [];
   const named = [];
+  const withAddons = [];
   const bundled = [];
   const expired = [];
   let notDemo = 0;
@@ -66,7 +86,11 @@ function pickDemos({ ownAccountId, licenses, packages, apps }) {
       if (isGameNamedDemo(app) && alone) named.push({ appid: appId, name, packages: grantingPackages });
       else notDemo++;
     } else if (!grantingPackages.every((id) => removablePackage.get(id))) {
-      bundled.push({ appid: appId, name });
+      if (grantingPackages.every(holdsDemosAndAddons)) {
+        withAddons.push({ appid: appId, name, packages: grantingPackages, addons: addonNames(grantingPackages) });
+      } else {
+        bundled.push({ appid: appId, name });
+      }
     } else if (grantingPackages.some((id) => expiredPackage.has(id))) {
       expired.push({ appid: appId, name });
     } else {
@@ -77,6 +101,7 @@ function pickDemos({ ownAccountId, licenses, packages, apps }) {
   return {
     targets,
     named,
+    withAddons,
     kept: { notDemo, unknown, bundled, expired, borrowedLicenses: licenses.length - own.length },
     ownLicenses: own.length,
   };
