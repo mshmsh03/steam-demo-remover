@@ -1,7 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const { encodeAppIdRequest, cancelLicenseForApp, chunk, withTimeout, signInWithQr } = require('../src/steam');
+const SteamUser = require('steam-user');
+const { encodeAppIdRequest, cancelLicenseForApp, chunk, withTimeout, signInWithQr, fetchApps } = require('../src/steam');
 
 const hex = (buf) => buf.toString('hex');
 
@@ -99,4 +100,42 @@ test('a sign-in nobody approves fails with a plain message', async () => {
   session.emit('timeout');
   await assert.rejects(signIn, /Nobody approved the sign-in in time/);
   assert.equal(session.loginTimeout, 1234);
+});
+
+// A real steam-user object that is never connected: its answers come from the test.
+// `makeAnswer` builds a fresh answer for every lookup, as Steam would send one.
+function userAnswering(makeAnswer) {
+  const user = new SteamUser({ enablePicsCache: false });
+  let fail;
+  const died = new Promise((_, reject) => { fail = reject; });
+  user._send = (header, body, callback) => {
+    setImmediate(() => Promise.resolve().then(() => callback(makeAnswer())).catch(fail));
+  };
+  return { user, died };
+}
+const appData = (type, name) => Buffer.from(`"appinfo"\n{\n\t"common"\n\t{\n\t\t"type"\t\t"${type}"\n\t\t"name"\t\t"${name}"\n\t}\n}\n\0`);
+
+test('an app Steam answers for without data does not stop the read: it is left out and reported', async () => {
+  const { user, died } = userAnswering(() => ({
+    apps: [
+      { appid: 5, change_number: 1, missing_token: false, buffer: null },
+      { appid: 6, change_number: 1, missing_token: false, buffer: appData('Game', 'Six') },
+      { appid: 7, change_number: 1, missing_token: false, buffer: Buffer.alloc(0) },
+    ],
+  }));
+  const withoutData = [];
+  const apps = await Promise.race([fetchApps(user, [5, 6, 7], () => {}, (appid) => withoutData.push(appid)), died]);
+  assert.deepEqual(apps, { 6: { type: 'Game', name: 'Six' } });
+  assert.deepEqual(withoutData, [5, 7]);
+});
+
+test('reading apps twice on one connection keeps a single guard in place', async () => {
+  const { user, died } = userAnswering(() => ({ apps: [{ appid: 5, change_number: 1, buffer: null }, { appid: 6, change_number: 1, buffer: appData('Demo', 'Six Demo') }] }));
+  const withoutData = [];
+  await Promise.race([fetchApps(user, [5, 6], () => {}, (appid) => withoutData.push(appid)), died]);
+  const sendAfterFirstRead = user._send;
+  const apps = await Promise.race([fetchApps(user, [5, 6], () => {}, (appid) => withoutData.push(appid)), died]);
+  assert.deepEqual(apps, { 6: { type: 'Demo', name: 'Six Demo' } });
+  assert.deepEqual(withoutData, [5, 5]);
+  assert.equal(user._send, sendAfterFirstRead);
 });

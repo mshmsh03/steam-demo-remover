@@ -118,7 +118,13 @@ async function readAccount(steam, user, licenses, err) {
   };
   const packages = await steam.fetchPackages(user, packageIds, progress('Packages'));
   const appIds = [...new Set(Object.values(packages).flatMap((p) => p?.appids ?? []))];
-  const apps = await steam.fetchApps(user, appIds, progress('Apps'));
+  const noData = new Set();
+  const apps = await steam.fetchApps(user, appIds, progress('Apps'), (appid) => noData.add(appid));
+  if (noData.size) {
+    const ids = [...noData];
+    const more = ids.length > SAMPLE_SIZE ? ` and ${count(ids.length - SAMPLE_SIZE)} more` : '';
+    err(`  Steam sent no data for ${plural(ids.length, 'app')} (${ids.slice(0, SAMPLE_SIZE).join(', ')}${more}). Left alone.`);
+  }
   return pickDemos({ ownAccountId: ownId, licenses, packages, apps });
 }
 

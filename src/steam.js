@@ -132,8 +132,42 @@ async function fetchPackages(user, packageIds, onProgress = () => {}) {
   return out;
 }
 
-/** App id -> { type, name }. Apps Steam gave no details for are left out. */
-async function fetchApps(user, appIds, onProgress = () => {}) {
+// Steam now and then answers a lookup with an app that carries no data. steam-user (pinned)
+// reads that data without checking, throws inside its own message handler, and the process
+// ends: seen on a real run on 2026-12-29, about 14,500 apps into a read. So before the library
+// sees an answer, an app without data gets an empty document. It then comes out with no
+// details, and an app with no details is left alone.
+const NO_DETAILS = Buffer.from('"appinfo"\n{\n}\n');
+const guards = new WeakMap();
+
+function tolerateAppsWithoutData(user) {
+  if (guards.has(user)) return guards.get(user);
+  const guard = { report: () => {} };
+  const send = user._send;
+  user._send = function guardedSend(header, body, callback) {
+    if (header !== SteamUser.EMsg.ClientPICSProductInfoRequest || typeof callback !== 'function') {
+      return send.call(this, header, body, callback);
+    }
+    return send.call(this, header, body, (answer, ...rest) => {
+      for (const app of answer?.apps ?? []) {
+        if (!app.buffer || app.buffer.length === 0) {
+          app.buffer = NO_DETAILS;
+          guard.report(Number(app.appid));
+        }
+      }
+      return callback(answer, ...rest);
+    });
+  };
+  guards.set(user, guard);
+  return guard;
+}
+
+/**
+ * App id -> { type, name }. Apps Steam gave no details for are left out.
+ * `onNoData(appid)` is called for each app Steam answered for without any data.
+ */
+async function fetchApps(user, appIds, onProgress = () => {}, onNoData = () => {}) {
+  tolerateAppsWithoutData(user).report = onNoData;
   const out = {};
   let done = 0;
   for (const ids of chunk(appIds, APPS_PER_REQUEST)) {

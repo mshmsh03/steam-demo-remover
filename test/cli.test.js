@@ -366,3 +366,18 @@ test('--help explains --with-addons', async () => {
   const r = await run(['--help']);
   assert.match(r.stdout, /--with-addons/);
 });
+
+test('says which apps Steam sent no data for, and leaves them alone', async () => {
+  const world = fakeWorld();
+  const realFetch = world.steam.fetchApps;
+  world.steam.fetchApps = async (user, ids, onProgress, onNoData) => {
+    onNoData(700);
+    onNoData(700); // Steam can answer for the same app twice
+    const apps = await realFetch(user, ids, onProgress);
+    delete apps[700];
+    return apps;
+  };
+  const r = await run(['remove', '--yes'], world);
+  assert.match(r.stderr, /Steam sent no data for 1 app \(700\)\. Left alone\./);
+  assert.deepEqual(r.world.cancelled, [701, 702]);
+});
