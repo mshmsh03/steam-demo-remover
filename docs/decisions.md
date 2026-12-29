@@ -99,7 +99,9 @@ GitHub listed 20 advisories, all in two packages that `steam-user` 5.3.0 (its ne
 
 **Checked.** The tool's own `logOnAnonymous` and `fetchApps` against real Steam, no account: the session opened in 1.5 seconds; of 2,000 apps asked, 1,995 came with details and none came without data, in 6.2 seconds; the process ended by itself after sign-off. Both kinds of session open at once on the real account: seen working in the one-off run earlier that day, where the session without an account stayed open through the whole signed-in run.
 
-**Not checked.** The finished tool end to end on a real account: that needs a QR scan. And whether Steam ever holds details back from a session without an account.
+**Checked end to end** (06:03 to 06:05 the same day, the tested account, `scan --named --with-addons`). The sign-in read 27,305 licenses and their packages. The session without an account read 28,231 apps. The 99 apps it gave no details for were asked through the sign-in, which had details for 3 of them, so 96 stayed without details; the one-off run, which did not have that step, had 99. No app came without data. 2 minutes 26 seconds from start to end, QR sign-in included. Nothing was removed.
+
+**Not checked.** A run of the finished tool while Steam is holding details back from the signed-in session: whether the hold-back was still on during this run is not known. And whether Steam ever holds details back from a session without an account.
 
 ## 2026-12-28: Steam refuses expired licenses (found on the first real removal)
 
