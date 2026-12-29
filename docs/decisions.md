@@ -84,7 +84,22 @@ GitHub listed 20 advisories, all in two packages that `steam-user` 5.3.0 (its ne
 
 **Done.** `fetchApps` gives an app without data an empty document before the library sees it, so the app comes out with no details and is left alone, and the read says how many that was. A test reproduces the crash with the real library.
 
-**Not done yet.** The tool still reads app details through the signed-in session. The run that worked read them through a session without an account, using the tool's own `fetchApps` from a one-off runner. Building that into the tool is the likely fix.
+**Follow-up.** The run that worked read app details through a session without an account, using the tool's own `fetchApps` from a one-off runner. That is now built into the tool: see the next entry.
+
+## 2026-12-29: App details are read without the account
+
+**Problem.** When Steam held app details back from the signed-in session (the entry above), the tool found no demos. A one-off script got around it; the tool itself could not.
+
+**Decision (the owner said "Build it").** The tool opens a second session that has no account and reads app names and types through it. The sign-in is used for the license list, for what each package holds, and for the removals.
+
+- **Packages stay on the sign-in.** They were never held back. Reading them without an account was not tried.
+- **What the second session gives no details for is asked through the sign-in.** Measured on the tested account: the session without an account gave details for 28,157 of 28,256 apps; an earlier signed-in read lacked details for 96 of 31,456. So the two see almost the same, and the leftover (99 apps) fits in one request. The tool then sees no less than it did before.
+- **If the second session fails, the sign-in reads every app, as before.** That covers a session that is refused, does not open within 30 seconds, is lost part way, or stops answering. The tool says which in one line. Reason: stopping there would cost the person a new QR scan for a read that may well work.
+- **The second session is closed as soon as the read is done**, before any removal starts.
+
+**Checked.** The tool's own `logOnAnonymous` and `fetchApps` against real Steam, no account: the session opened in 1.5 seconds; of 2,000 apps asked, 1,995 came with details and none came without data, in 6.2 seconds; the process ended by itself after sign-off. Both kinds of session open at once on the real account: seen working in the one-off run earlier that day, where the session without an account stayed open through the whole signed-in run.
+
+**Not checked.** The finished tool end to end on a real account: that needs a QR scan. And whether Steam ever holds details back from a session without an account.
 
 ## 2026-12-28: Steam refuses expired licenses (found on the first real removal)
 

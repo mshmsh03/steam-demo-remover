@@ -83,6 +83,8 @@ Steam treats this as a new sign-in, so you may get its usual "new device" notice
 
 The tool can only reach the fast removal call by signing in the way the Steam app does. That call does not exist on Steam's website or public web API.
 
+Your sign-in is used for three things: your license list, what each package holds, and the removals. The names and types of apps are public, so the tool reads those through a second connection that is not signed in to any account, and closes it before any removal starts.
+
 ## Safety
 
 A demo is removed only when all of these are true:
@@ -142,7 +144,7 @@ Version 1 is kept in [`legacy/browser-script.js`](legacy/browser-script.js). It 
 - One demo with a normal license was also refused with code `8`. On a later read of the same account it was counted as expired too.
 - Demos and trial versions that their developers published as type `Game` are picked up only with `--named`, and only when the name says so. A game with just "Trial" in its title is not picked, and neither are prologues, betas and playtests.
 - A demo that shares its package with a game is left alone, even when everything in the package is free. One that shares it with add-ons only is picked with `--with-addons`.
-- Steam can hold back app details from a signed-in session that has read a lot. On the tested account, after three full reads within an hour, Steam sent details for about 165 of 28,257 apps and nothing for the rest. The tool then finds no demos and removes nothing, and it says how many apps came without data. At the same moment a session without an account still got every app, and a small request on the signed-in session got through seven minutes later. How long Steam keeps this up was not measured.
+- Steam can hold back app details from a signed-in session that has read a lot. On the tested account, after three full reads within an hour, Steam sent details for about 165 of 28,257 apps and nothing for the rest, while a session without an account got details for 28,157 of 28,256 in the same minutes. So the tool reads app details through a session without an account, and asks through your sign-in only for the apps that session gave no details for (99 on the tested account). If that session cannot open or fails part way, the tool says so and reads every app through your sign-in, as it did before; an app that comes without data is counted and left alone. Not measured: how long Steam holds details back from a signed-in session, and whether it ever does the same to a session without an account.
 - The removal call is not a public, documented API. Steam can change it. The tool pins the exact version of the [steam-user](https://github.com/DoctorMcKay/node-steam-user) library it was tested with.
 
 ## Development
