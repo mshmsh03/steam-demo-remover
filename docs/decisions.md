@@ -52,7 +52,39 @@ GitHub listed 20 advisories, all in two packages that `steam-user` 5.3.0 (its ne
 
 **Measured on the real account.** The rule picked 64, the same 64 as the library list. All 64 were removed in one minute and were gone from the live license list. Steam answered OK every time, so the client call works on free games as it does on demos.
 
-**Not covered.** Prologues (641 on the tested account), trials, betas and playtests: not asked for. Other app types with "Demo" in the name (DLC, applications). Demos that share a free package with a game or add-on.
+**Not covered.** Prologues (641 on the tested account), trials, betas and playtests: not asked for. Other app types with "Demo" in the name (DLC, applications). Demos that share a free package with a game or add-on. (Trials and add-on packages were taken up later the same day, in the next entry.)
+
+## 2026-12-29: Trial versions by name, and demos that come with add-ons
+
+**Problem.** The owner asked whether more demos were left, and wanted trials removed too. A search of the whole account by name and by Steam's type found: 7 that Steam calls demos, each in a free package with one add-on of its own; 14 trial versions and demos filed as games that the "Demo" word rule missed; 15 full games with "Trial" in their own title; 5 demos that share a package with a free full game; about 660 prologues.
+
+**Options for trials.**
+
+1. Widen `--named` to phrases that say trial version.
+2. Match the bare word "Trial".
+3. A separate option for trials.
+
+**Picked: 1.** The owner approved the list of 20 by name ("Remove the 20"); the shape of the rule was decided during the build.
+
+**Declined.** Option 2: of the 25 free games with the bare word, 15 are full games (*Hunter's Trial*, *Trial of the Towers*). Option 3: one more switch for the same kind of pick.
+
+**The rules.** `--named` now also matches *Free Trial*, *Taster Trial*, *Trial Version*, *Trial Edition*, *DEMOver* and the Japanese 体験版; the other conditions are unchanged. `--with-addons` is new: Steam's type is `Demo`, and every license that grants it is a free package, not expired, holding only demos and DLC. `pick-demos.js` returns these in `withAddons`, each with the names of the add-ons that go too.
+
+**Steam's own mark does not help.** Steam's public app data has a `demoofappid` field. Read for all 23,899 apps on the account: only 5 of the 64 demos filed as games carried it, and the one game that still has it is a full free game (*TrackMania Nations Forever*). So it cannot replace the name rule.
+
+**Measured on the real account.** On the saved account data the rules picked the approved 14 by name, and 7 with add-ons: the approved 6 plus *It Takes Two Friend's Pass*, which the owner kept because it lets you play a friend's copy. On the account: 20 calls, 20 answered OK, all 20 gone from the live license list. The one that was kept was held back by the runner and never sent. So the client call also removes a demo whose package holds an add-on, and the add-on goes with it.
+
+**Not covered.** Prologues, betas and playtests: not asked for. Games with only "Trial" in the title. Demos that share a package with a game. Other app types named Demo (applications, DLC, music).
+
+## 2026-12-29: Steam held back app details from the signed-in session (found on that run)
+
+**What happened.** The first try ended while reading the account, about 14,500 apps in: `TypeError: Cannot read properties of null (reading 'toString')` inside `steam-user`. Steam had answered for an app with no data, and the library reads that data without checking. The second try, with a guard in place, did not crash, but Steam sent data for only about 165 of 28,257 apps. Nothing was removed either time.
+
+**Evidence.** In the same minutes a session without an account got full data: 2,500 apps, then 1,500, then all 28,256 (details for 28,157). Seven minutes after the second try, the signed-in session got full data for a sample of 25 apps. Before the first try, that account's sessions had done two full reads within the hour (04:28 and 04:44). So the hold-back is on the signed-in session and it passes. Package data was not affected. Which fields the empty answers carried was not recorded, so the mechanism is not known.
+
+**Done.** `fetchApps` gives an app without data an empty document before the library sees it, so the app comes out with no details and is left alone, and the read says how many that was. A test reproduces the crash with the real library.
+
+**Not done yet.** The tool still reads app details through the signed-in session. The run that worked read them through a session without an account, using the tool's own `fetchApps` from a one-off runner. Building that into the tool is the likely fix.
 
 ## 2026-12-28: Steam refuses expired licenses (found on the first real removal)
 

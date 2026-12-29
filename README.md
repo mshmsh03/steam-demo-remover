@@ -11,7 +11,7 @@ Version 1 was a script you pasted into the browser console. It worked, but it wa
 | | Version 1 (browser script) | Version 2 (this tool) |
 |---|---|---|
 | Finding the demos | A popup clicked through every page of the license list: 15–25 minutes for about 46,000 licenses | Reads the license list straight from Steam. Measured on a real account: 30,524 licenses and 31,456 apps read in under 3 minutes, sign-in included |
-| What counts as a demo | A title with the word "Demo" in it | Steam's own app type, `Demo`. With `--named`, also free games with the word "Demo" in their name, after listing every one |
+| What counts as a demo | A title with the word "Demo" in it | Steam's own app type, `Demo`. With `--named`, also free games whose name says demo or trial version, after listing every one |
 | Removing | The website's `removelicense` endpoint, which Steam holds to about one removal every 10 minutes | The Steam client's own `CancelLicenseForApp` call. Measured: 3,132 demos in 56 minutes, about one per second |
 | Picking up after a stop | A saved queue in the browser | Nothing to save. Every run reads the live list, so what is gone is simply not on it |
 
@@ -19,7 +19,9 @@ Version 1 was a script you pasted into the browser console. It worked, but it wa
 
 **Expired licenses cannot be removed.** Steam marks some demo licenses as expired, and it refuses to remove those: 6 of 6 tried came back with code `8` (InvalidParam). Steam's two other routes were tried on three more and refused them too (see [Limits](#limits)). The tool counts them in `scan`, lists them in `scan --json`, and does not send them to Steam. On the account this was tested on, 4,122 of 7,258 demos were expired. They did not show in its Steam library.
 
-**Demos that Steam files as games.** Some demos were published as full games, so Steam's type for them is `Game` and they stay in your library after a run. `--named` picks those as well. On the tested account that was 64 of them, removed in one minute.
+**Demos that Steam files as games.** Some demos were published as full games, so Steam's type for them is `Game` and they stay in your library after a run. `--named` picks those as well. On the tested account that was 64 of them, removed in one minute. Trial versions are picked the same way when the name says so (*Free Trial*, *Trial Version*, *Trial Edition*): 14 more on that account.
+
+**Demos that come with an add-on.** Some demos sit in a free package together with their own add-on, such as an activation key or a texture pack. The tool leaves those alone unless you add `--with-addons`, because removing the demo takes the add-on with it. The tested account had 7. The 6 that were tried were removed.
 
 ## What you need
 
@@ -50,13 +52,20 @@ Shows the count and the first ten names, asks you to type `yes`, then removes th
 npx github:mshmsh03/steam-demo-remover scan --named
 ```
 
-Also lists every free game that has the word "Demo" in its name. Steam does not call those demos, so read the list. If it is right, `remove --named` removes them together with the demos.
+Also lists every free game whose name says demo or trial version. Steam does not call those demos, so read the list. If it is right, `remove --named` removes them together with the demos.
+
+```
+npx github:mshmsh03/steam-demo-remover scan --with-addons
+```
+
+Also lists every demo that shares a free package with add-ons, and names the add-ons next to it. `remove --with-addons` removes the demo and those add-ons.
 
 ### Options
 
 | Option | For | Meaning |
 |---|---|---|
-| `--named` | both | Also pick free games with the word "Demo" in their name. Without it, `scan` only counts them |
+| `--named` | both | Also pick free games whose name says demo or trial version. Without it, `scan` only counts them |
+| `--with-addons` | both | Also pick demos whose free package holds add-ons (DLC) too. The add-ons are removed with the demo. Without it, `scan` only counts them |
 | `--limit <n>` | `remove` | Stop after `n` demos |
 | `--rate <n>` | `remove` | The most calls to Steam per second, 1 to 10. Default 3. The measured pace was about 1 per second |
 | `--yes` | `remove` | Do not ask before removing |
@@ -87,11 +96,19 @@ A demo is removed only when all of these are true:
 
 With `--named`, a game is picked as well when all of these are true:
 
-- Steam's type for it is `Game`, and its name has "Demo" as a word of its own. *Ghostrunner Demo* and *El Culto(Demo)* match. *Demon Core* and *Demolition* do not.
+- Steam's type for it is `Game`, and its name says demo or trial version: "Demo" as a word of its own, *Free Trial*, *Taster Trial*, *Trial Version*, *Trial Edition*, or the Japanese 体験版. *Ghostrunner Demo*, *El Culto(Demo)* and *Liberated: Free Trial* match. *Demon Core*, *Demolition* and *Hunter's Trial* do not: "Trial" alone is too often a full game's own title.
 - Every license of yours that grants it is a free package that holds this one game and nothing else.
 - The license is yours, and Steam has not marked it expired.
 
 A name is weaker proof than Steam's own label: a free game can have "Demo" in its title. So the tool never picks by name on its own, and with `--named` it prints every name before it removes anything.
+
+With `--with-addons`, a demo is picked as well when all of these are true:
+
+- Steam's type for it is `Demo`.
+- Every license of yours that grants it is a free package that holds only demos and add-ons (Steam's type `DLC`). A package with a game, a tool, or anything Steam gave no details for is left alone.
+- The license is yours, and Steam has not marked it expired.
+
+The add-ons in those packages go with the demo, so the tool names them next to each demo before it removes anything.
 
 `scan` shows what would be removed and what is left alone, and why. `remove` shows the same, then waits for you to type `yes`.
 
@@ -123,8 +140,9 @@ Version 1 is kept in [`legacy/browser-script.js`](legacy/browser-script.js). It 
 
 - Demos whose license Steam has marked expired stay on the account. All three of Steam's routes were tried on the tested account and none removed one: the client call (6 tries, code `8`), the website's remove endpoint (1 try, code `29` DuplicateRequest) and Steam Support's "remove from my account" page (2 tries, "There was an unexpected error removing this product from your account"). Only Steam's support staff could clear them.
 - One demo with a normal license was also refused with code `8`. On a later read of the same account it was counted as expired too.
-- Demos that their developers published as type `Game` are picked up only with `--named`, and only when the name has the word "Demo". Prologues, trials, betas and playtests are not picked.
-- A demo that shares its package with a game or an add-on is left alone, even when everything in the package is free.
+- Demos and trial versions that their developers published as type `Game` are picked up only with `--named`, and only when the name says so. A game with just "Trial" in its title is not picked, and neither are prologues, betas and playtests.
+- A demo that shares its package with a game is left alone, even when everything in the package is free. One that shares it with add-ons only is picked with `--with-addons`.
+- Steam can hold back app details from a signed-in session that has read a lot. On the tested account, after three full reads within an hour, Steam sent details for about 165 of 28,257 apps and nothing for the rest. The tool then finds no demos and removes nothing, and it says how many apps came without data. At the same moment a session without an account still got every app, and a small request on the signed-in session got through seven minutes later. How long Steam keeps this up was not measured.
 - The removal call is not a public, documented API. Steam can change it. The tool pins the exact version of the [steam-user](https://github.com/DoctorMcKay/node-steam-user) library it was tested with.
 
 ## Development
