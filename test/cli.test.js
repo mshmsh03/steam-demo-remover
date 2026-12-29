@@ -227,3 +227,79 @@ test('demos with an expired license are counted, explained and never sent to Ste
   assert.ok(world.cancelled.length > 0);
   assert.ok(!world.cancelled.includes(expiredApp), 'the expired demo was not sent to Steam');
 });
+
+// A free game that Steam does not call a demo, but whose name says "Demo".
+function worldWithNamedDemo(options) {
+  const world = fakeWorld(options);
+  world.licenses.push({ package_id: 54, owner_id: ME });
+  world.packages[54] = { billingtype: 12, appids: [801] };
+  world.apps[801] = { type: 'Game', name: 'Space Cats Demo' };
+  return world;
+}
+
+test('scan says a game named Demo is left alone, and how to pick it', async () => {
+  const r = await run(['scan'], worldWithNamedDemo());
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /3 demos can be removed/);
+  assert.match(r.stdout, /Left alone:[\s\S]*1 free game with "Demo" in its name[\s\S]*--named/);
+  assert.doesNotMatch(r.stdout, /Space Cats Demo/);
+});
+
+test('scan --named lists every game picked by name', async () => {
+  const r = await run(['scan', '--named'], worldWithNamedDemo());
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /3 demos can be removed/);
+  assert.match(r.stdout, /1 free game with "Demo" in its name can be removed too[\s\S]*Space Cats Demo/);
+  assert.match(r.stdout, /Nothing was removed/);
+  assert.deepEqual(r.world.cancelled, []);
+});
+
+test('scan --json carries the games named Demo apart from the demos', async () => {
+  const r = await run(['scan', '--json'], worldWithNamedDemo());
+  const data = JSON.parse(r.stdout);
+  assert.deepEqual(data.demos.map((d) => d.appid), [700, 701, 702]);
+  assert.deepEqual(data.named, [{ appid: 801, name: 'Space Cats Demo', packages: [54] }]);
+});
+
+test('remove without --named never sends a game named Demo to Steam', async () => {
+  const r = await run(['remove', '--yes'], worldWithNamedDemo());
+  assert.equal(r.code, 0);
+  assert.deepEqual(r.world.cancelled, [700, 701, 702]);
+  assert.ok(r.world.licenses.some((l) => l.package_id === 54));
+});
+
+test('remove --named removes the demos, then the games named Demo, after showing them', async () => {
+  let asked = '';
+  const world = worldWithNamedDemo();
+  const stderr = [];
+  const code = await main(['remove', '--named'], {
+    steam: world.steam,
+    out: () => {},
+    err: (s) => stderr.push(s),
+    qrDisplay: async () => ({ show() {}, scanned() {}, done() {} }),
+    confirm: async (question) => { asked = `${stderr.join('\n')}\n${question}`; return 'yes'; },
+    isTTY: true,
+    sleep: async () => {},
+    onInterrupt: () => {},
+  });
+  assert.equal(code, 0);
+  assert.match(asked, /Space Cats Demo/); // the name is on screen before the question
+  assert.match(asked, /Remove 4 demos/);
+  assert.match(asked, /1 of them is a game Steam does not call a demo/);
+  assert.deepEqual(world.cancelled, [700, 701, 702, 801]);
+  assert.deepEqual(world.licenses.map((l) => l.package_id), [53, 60]);
+});
+
+test('remove --named works when the account has only games named Demo left', async () => {
+  const world = worldWithNamedDemo();
+  world.licenses = world.licenses.filter((l) => l.package_id >= 53);
+  const r = await run(['remove', '--named', '--yes'], world);
+  assert.equal(r.code, 0);
+  assert.deepEqual(world.cancelled, [801]);
+  assert.match(r.stderr, /1 removed/);
+});
+
+test('--help explains --named', async () => {
+  const r = await run(['--help']);
+  assert.match(r.stdout, /--named/);
+});

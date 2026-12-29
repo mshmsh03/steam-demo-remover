@@ -6,7 +6,12 @@ const FREE_BILLING_TYPES = new Set([0, 12]);
 // Steam's ELicenseFlags.Expired. Steam answers InvalidParam (8) when asked to remove such a license.
 const EXPIRED = 8;
 
-const isDemo = (app) => typeof app?.type === 'string' && app.type.toLowerCase() === 'demo';
+const typeOf = (app) => (typeof app?.type === 'string' ? app.type.toLowerCase() : '');
+const isDemo = (app) => typeOf(app) === 'demo';
+
+// "Demo" as a word of its own: "Ghostrunner Demo" and "El Culto(Demo)", not "Demon Core" or "Demolition".
+const SAYS_DEMO = /(?<![\p{L}\p{N}])demo(?![\p{L}\p{N}])/iu;
+const isGameNamedDemo = (app) => typeOf(app) === 'game' && SAYS_DEMO.test(app.name || '');
 
 /**
  * Decide which demos are safe to remove from the account.
@@ -15,6 +20,10 @@ const isDemo = (app) => typeof app?.type === 'string' && app.type.toLowerCase() 
  * picked only when every license of yours that grants it is a free package holding nothing
  * but demos: that way a removal can never take a game, DLC or tool along. A demo whose license
  * Steam has marked expired is left out too, because Steam refuses to remove those.
+ *
+ * Some demos were published as games, so Steam does not call them demos. Those are listed
+ * apart, in `named`, for the caller to offer: a game with the word "Demo" in its name, where
+ * every license of yours that grants it is a free package holding that one game and nothing else.
  *
  * @param {object} input
  * @param {number} input.ownAccountId - the signed-in account's id
@@ -28,22 +37,21 @@ function pickDemos({ ownAccountId, licenses, packages, apps }) {
   const packageIds = [...new Set(own.map((l) => Number(l.package_id)))].sort((a, b) => a - b);
 
   const expiredPackage = new Set(own.filter((l) => Number(l.flags) & EXPIRED).map((l) => Number(l.package_id)));
+  const isFree = (packageId) => !!packages[packageId] && FREE_BILLING_TYPES.has(Number(packages[packageId].billingtype));
   const removablePackage = new Map();
   const grantedBy = new Map();
   for (const packageId of packageIds) {
-    const info = packages[packageId];
-    const appIds = info?.appids ?? [];
-    removablePackage.set(
-      packageId,
-      !!info && FREE_BILLING_TYPES.has(Number(info.billingtype)) && appIds.length > 0 && appIds.every((id) => isDemo(apps[id])),
-    );
+    const appIds = packages[packageId]?.appids ?? [];
+    removablePackage.set(packageId, isFree(packageId) && appIds.length > 0 && appIds.every((id) => isDemo(apps[id])));
     for (const appId of appIds) {
       if (!grantedBy.has(appId)) grantedBy.set(appId, []);
       grantedBy.get(appId).push(packageId);
     }
   }
+  const holdsOnly = (packageId, appId) => packages[packageId].appids.length === 1 && Number(packages[packageId].appids[0]) === appId;
 
   const targets = [];
+  const named = [];
   const bundled = [];
   const expired = [];
   let notDemo = 0;
@@ -51,10 +59,13 @@ function pickDemos({ ownAccountId, licenses, packages, apps }) {
   for (const appId of [...grantedBy.keys()].sort((a, b) => a - b)) {
     const app = apps[appId];
     if (!app?.type) { unknown++; continue; }
-    if (!isDemo(app)) { notDemo++; continue; }
     const name = app.name || `App ${appId}`;
     const grantingPackages = grantedBy.get(appId);
-    if (!grantingPackages.every((id) => removablePackage.get(id))) {
+    if (!isDemo(app)) {
+      const alone = grantingPackages.every((id) => isFree(id) && holdsOnly(id, appId) && !expiredPackage.has(id));
+      if (isGameNamedDemo(app) && alone) named.push({ appid: appId, name, packages: grantingPackages });
+      else notDemo++;
+    } else if (!grantingPackages.every((id) => removablePackage.get(id))) {
       bundled.push({ appid: appId, name });
     } else if (grantingPackages.some((id) => expiredPackage.has(id))) {
       expired.push({ appid: appId, name });
@@ -65,6 +76,7 @@ function pickDemos({ ownAccountId, licenses, packages, apps }) {
 
   return {
     targets,
+    named,
     kept: { notDemo, unknown, bundled, expired, borrowedLicenses: licenses.length - own.length },
     ownLicenses: own.length,
   };

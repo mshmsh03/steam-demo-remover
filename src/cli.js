@@ -9,14 +9,16 @@ const HELP = `steam-demo-remover ${version}
 Remove every demo license from your Steam account.
 
 Usage:
-  steam-demo-remover scan [--json]
-  steam-demo-remover remove [--limit <n>] [--rate <n>] [--yes]
+  steam-demo-remover scan [--named] [--json]
+  steam-demo-remover remove [--named] [--limit <n>] [--rate <n>] [--yes]
 
 Commands:
   scan      List the demos on your account. Removes nothing.
   remove    Remove the demos, after showing the count and asking you to type "yes".
 
 Options:
+  --named       Also pick free games with the word "Demo" in their name. Steam does
+                not call those demos, so read the list scan --named prints first.
   --limit <n>   remove: stop after n demos. Try 3 first.
   --rate <n>    remove: the most calls to Steam per second, 1 to 10 (default 3).
   --yes         remove: do not ask before removing.
@@ -67,6 +69,7 @@ function parse(argv) {
       args: argv,
       allowPositionals: true,
       options: {
+        named: { type: 'boolean', default: false },
         limit: { type: 'string' },
         rate: { type: 'string' },
         yes: { type: 'boolean', default: false },
@@ -114,13 +117,22 @@ async function readAccount(steam, user, licenses, err) {
   return pickDemos({ ownAccountId: ownId, licenses, packages, apps });
 }
 
-function describe(found) {
-  const { targets, kept } = found;
+function describe(found, pickNamed) {
+  const { targets, named, kept } = found;
   const lines = [`${plural(targets.length, 'demo')} can be removed.`];
   for (const t of targets.slice(0, SAMPLE_SIZE)) lines.push(`  ${t.name}`);
   if (targets.length > SAMPLE_SIZE) lines.push(`  ...and ${count(targets.length - SAMPLE_SIZE)} more (scan --json lists them all)`);
 
+  // Picked by name, not by Steam's own label, so every one is shown: this list is the check.
+  const one = named.length === 1;
+  const gamesNamedDemo = `${plural(named.length, 'free game')} with "Demo" in ${one ? 'its' : 'their'} name`;
+  if (pickNamed && named.length) {
+    lines.push('', `${gamesNamedDemo} can be removed too. Steam does not call ${one ? 'it a demo' : 'them demos'}, so read the list:`);
+    for (const t of named) lines.push(`  ${t.name}`);
+  }
+
   const left = [];
+  if (!pickNamed && named.length) left.push(`  ${gamesNamedDemo}, which Steam does not call ${one ? 'a demo' : 'demos'} (add --named to pick ${one ? 'it' : 'them'} too)`);
   if (kept.notDemo) left.push(`  ${plural(kept.notDemo, 'app')} that Steam does not call a demo`);
   if (kept.bundled.length) left.push(`  ${plural(kept.bundled.length, 'demo')} tied to a paid or mixed package`);
   if (kept.expired.length) left.push(`  ${plural(kept.expired.length, 'demo')} Steam has marked expired (Steam refuses to remove those)`);
@@ -130,14 +142,15 @@ function describe(found) {
   return lines.join('\n');
 }
 
-async function removeDemos({ steam, user, licenses, found, opts, deps }) {
+async function removeDemos({ steam, user, licenses, targets, byName, opts, deps }) {
   const { err, sleep } = deps;
-  const { targets } = found;
   const planned = Math.min(opts.limit, targets.length);
+  const plannedByName = Math.max(0, planned - (targets.length - byName)); // the ones picked by name come last
 
   if (!opts.yes) {
     const answer = await deps.confirm(
       `\nRemove ${plural(planned, 'demo')} from your Steam account?\n`
+      + (plannedByName ? `${count(plannedByName)} of them ${plannedByName === 1 ? 'is a game Steam does not call a demo' : 'are games Steam does not call demos'}, picked by name.\n` : '')
       + 'This cannot be undone here, but a demo can be added again from its store page.\n'
       + 'Type yes to go on: ',
     );
@@ -281,19 +294,21 @@ async function main(argv, deps) {
 
     if (opts.command === 'scan') {
       if (opts.json) {
-        out(JSON.stringify({ demos: found.targets, kept: found.kept, ownLicenses: found.ownLicenses }, null, 2));
+        out(JSON.stringify({ demos: found.targets, named: found.named, kept: found.kept, ownLicenses: found.ownLicenses }, null, 2));
       } else {
-        out(`${describe(found)}\n\nNothing was removed. To try it on three:  steam-demo-remover remove --limit 3`);
+        out(`${describe(found, opts.named)}\n\nNothing was removed. To try it on three:  steam-demo-remover remove ${opts.named ? '--named ' : ''}--limit 3`);
       }
       return EXIT.OK;
     }
 
-    err(`\n${describe(found)}`);
-    if (!found.targets.length) {
+    err(`\n${describe(found, opts.named)}`);
+    const byName = opts.named ? found.named : [];
+    const targets = [...found.targets, ...byName];
+    if (!targets.length) {
       err('\nNo demos to remove.');
       return EXIT.OK;
     }
-    return await removeDemos({ steam, user, licenses: session.licenses, found, opts, deps });
+    return await removeDemos({ steam, user, licenses: session.licenses, targets, byName: byName.length, opts, deps });
   } catch (e) {
     err(opts.verbose ? e.stack : e.message);
     return EXIT.FAILED;
