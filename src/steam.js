@@ -116,6 +116,32 @@ function logOn(refreshToken, { timeoutMs = 60 * 1000 } = {}) {
   });
 }
 
+/**
+ * Open a second session that has no account. App names and types are public, and Steam held
+ * them back from a signed-in session that had read a lot, so the big read goes through here.
+ */
+function logOnAnonymous({ timeoutMs = 30 * 1000, user = new SteamUser({ enablePicsCache: false, autoRelogin: true }) } = {}) {
+  return new Promise((resolve, reject) => {
+    const fail = (err) => {
+      clearTimeout(timer);
+      reject(new Error(`Could not open a session without an account: ${err.message}`));
+    };
+    const timer = setTimeout(() => {
+      user.removeListener('error', fail);
+      user.on('error', () => {}); // nobody waits for this session any more
+      user.logOff();
+      reject(new Error('Steam did not open a session without an account in time'));
+    }, timeoutMs);
+    user.once('error', fail);
+    user.once('loggedOn', () => {
+      clearTimeout(timer);
+      user.removeListener('error', fail);
+      resolve(user);
+    });
+    user.logOn({ anonymous: true });
+  });
+}
+
 /** Package id -> { billingtype, appids }, or null when Steam gave no details. */
 async function fetchPackages(user, packageIds, onProgress = () => {}) {
   const out = {};
@@ -184,4 +210,4 @@ async function fetchApps(user, appIds, onProgress = () => {}, onNoData = () => {
 
 const resultName = (code) => SteamUser.EResult[code] || String(code);
 
-module.exports = { signInWithQr, logOn, fetchPackages, fetchApps, cancelLicenseForApp, encodeAppIdRequest, chunk, withTimeout, resultName };
+module.exports = { signInWithQr, logOn, logOnAnonymous, fetchPackages, fetchApps, cancelLicenseForApp, encodeAppIdRequest, chunk, withTimeout, resultName };

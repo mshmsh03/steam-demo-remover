@@ -32,10 +32,19 @@ function fakeWorld({ cancelCode = 1 } = {}) {
     qrEvents: [],
     cancelled: [],
     loggedOff: false,
+    readersOpened: 0,
+    readerLoggedOff: false,
+    packageReadsBy: [],
+    appReads: [],
+    hiddenFromReader: new Set(), // apps only the signed-in session gets details for
   };
   const user = new EventEmitter();
   user.steamID = { accountid: ME };
   user.logOff = () => { world.loggedOff = true; };
+  const reader = new EventEmitter(); // the session without an account
+  reader.logOff = () => { world.readerLoggedOff = true; };
+  world.user = user;
+  world.reader = reader;
   world.steam = {
     signInWithQr: async ({ onQr, onScanned }) => {
       world.signIns++;
@@ -45,8 +54,16 @@ function fakeWorld({ cancelCode = 1 } = {}) {
       return 'token';
     },
     logOn: async () => ({ user, licenses: world.licenses }),
-    fetchPackages: async (_u, ids) => Object.fromEntries(ids.map((id) => [id, world.packages[id] ?? null])),
-    fetchApps: async (_u, ids) => Object.fromEntries(ids.filter((id) => world.apps[id]).map((id) => [id, world.apps[id]])),
+    logOnAnonymous: async () => { world.readersOpened++; return reader; },
+    fetchPackages: async (by, ids) => {
+      world.packageReadsBy.push(by);
+      return Object.fromEntries(ids.map((id) => [id, world.packages[id] ?? null]));
+    },
+    fetchApps: async (by, ids) => {
+      world.appReads.push({ by, ids });
+      const seen = ids.filter((id) => world.apps[id] && !(by === reader && world.hiddenFromReader.has(id)));
+      return Object.fromEntries(seen.map((id) => [id, world.apps[id]]));
+    },
     cancelLicenseForApp: async (_u, appid) => {
       world.cancelled.push(appid);
       if (cancelCode === 1) {
@@ -380,4 +397,106 @@ test('says which apps Steam sent no data for, and leaves them alone', async () =
   const r = await run(['remove', '--yes'], world);
   assert.match(r.stderr, /Steam sent no data for 1 app \(700\)\. Left alone\./);
   assert.deepEqual(r.world.cancelled, [701, 702]);
+});
+
+// App names and types are public. Steam held them back from a signed-in session that had read
+// a lot, so they are read through a second session that has no account.
+test('app details are read through a session without an account, which is closed afterwards', async () => {
+  const r = await run(['scan']);
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /3 demos can be removed/);
+  assert.equal(r.world.readersOpened, 1);
+  assert.equal(r.world.appReads.length, 1);
+  assert.equal(r.world.appReads[0].by, r.world.reader);
+  assert.equal(r.world.packageReadsBy[0], r.world.user); // what a package holds still needs the sign-in
+  assert.equal(r.world.readerLoggedOff, true);
+});
+
+test('an app the session without an account cannot see is asked for through the sign-in', async () => {
+  const world = fakeWorld();
+  world.hiddenFromReader.add(702);
+  const realFetchApps = world.steam.fetchApps;
+  world.steam.fetchApps = async (by, ids, onProgress) => {
+    const apps = await realFetchApps(by, ids);
+    onProgress(ids.length, ids.length);
+    return apps;
+  };
+  const r = await run(['scan'], world);
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /3 demos can be removed/);
+  assert.match(r.stderr, /Apps: 5 of 5/);
+  assert.equal(world.appReads.length, 2);
+  assert.equal(world.appReads[1].by, world.user);
+  assert.deepEqual(world.appReads[1].ids, [702]);
+  assert.match(r.stderr, /Apps left for your sign-in: 1 of 1/);
+});
+
+test('an app one session got no data for and the other did see is not reported as left alone', async () => {
+  const world = fakeWorld();
+  world.hiddenFromReader.add(702);
+  const realFetchApps = world.steam.fetchApps;
+  world.steam.fetchApps = async (by, ids, onProgress, onNoData) => {
+    if (by === world.reader) onNoData(702);
+    const apps = await realFetchApps(by, ids);
+    onProgress(ids.length, ids.length);
+    return apps;
+  };
+  const r = await run(['remove', '--yes'], world);
+  assert.doesNotMatch(r.stderr, /Steam sent no data/);
+  assert.deepEqual(world.cancelled, [700, 701, 702]);
+});
+
+test('when no session without an account opens, app details come through the sign-in, and it says so', async () => {
+  const world = fakeWorld();
+  world.steam.logOnAnonymous = async () => { throw new Error('Could not open a session without an account: ServiceUnavailable'); };
+  const r = await run(['scan'], world);
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /3 demos can be removed/);
+  assert.equal(world.appReads.length, 1);
+  assert.equal(world.appReads[0].by, world.user);
+  assert.match(r.stderr, /Could not open a session without an account: ServiceUnavailable\. Reading app details through your sign-in instead\./);
+});
+
+test('when the read without an account stops part way, app details come through the sign-in', async () => {
+  const world = fakeWorld();
+  const realFetchApps = world.steam.fetchApps;
+  world.steam.fetchApps = async (by, ids) => {
+    if (by === world.reader) throw new Error('Steam stopped answering while reading apps. Run the command again.');
+    return realFetchApps(by, ids);
+  };
+  const r = await run(['scan'], world);
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /3 demos can be removed/);
+  assert.match(r.stderr, /Steam stopped answering while reading apps\. Reading app details through your sign-in instead\./);
+  assert.doesNotMatch(r.stderr, /Run the command again/);
+  assert.equal(world.readerLoggedOff, true);
+});
+
+test('losing the session without an account during the read is not a crash: the sign-in reads instead', async () => {
+  const world = fakeWorld();
+  const realFetchApps = world.steam.fetchApps;
+  world.steam.fetchApps = (by, ids) => {
+    if (by !== world.reader) return realFetchApps(by, ids);
+    return new Promise(() => {
+      setImmediate(() => {
+        world.reader.emit('error', new Error('NoConnection'));
+        world.reader.emit('error', new Error('NoConnection')); // a second failure must not crash either
+      });
+    });
+  };
+  const r = await run(['scan'], world);
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /3 demos can be removed/);
+  assert.match(r.stderr, /Lost the session without an account \(NoConnection\)\. Reading app details through your sign-in instead\./);
+  assert.equal(world.readerLoggedOff, true);
+});
+
+test('a read that fails through the sign-in too ends with one clear line, and the extra session is closed', async () => {
+  const world = fakeWorld();
+  world.steam.fetchApps = async () => { throw new Error('Steam stopped answering while reading apps. Run the command again.'); };
+  const r = await run(['scan'], world);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /Steam stopped answering while reading apps\. Run the command again\./);
+  assert.equal(r.stdout, '');
+  assert.equal(world.readerLoggedOff, true);
 });

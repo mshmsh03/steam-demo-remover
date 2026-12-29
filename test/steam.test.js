@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const SteamUser = require('steam-user');
-const { encodeAppIdRequest, cancelLicenseForApp, chunk, withTimeout, signInWithQr, fetchApps } = require('../src/steam');
+const { encodeAppIdRequest, cancelLicenseForApp, chunk, withTimeout, signInWithQr, fetchApps, logOnAnonymous } = require('../src/steam');
 
 const hex = (buf) => buf.toString('hex');
 
@@ -138,4 +138,35 @@ test('reading apps twice on one connection keeps a single guard in place', async
   assert.deepEqual(apps, { 6: { type: 'Demo', name: 'Six Demo' } });
   assert.deepEqual(withoutData, [5, 5]);
   assert.equal(user._send, sendAfterFirstRead);
+});
+
+// A pretend steam-user object, for the sign-in without an account.
+function pretendUser() {
+  const user = new EventEmitter();
+  user.logOnCalls = [];
+  user.logOn = (details) => { user.logOnCalls.push(details); };
+  user.logOff = () => { user.loggedOff = true; };
+  return user;
+}
+
+test('opens a session without an account and resolves once Steam accepts it', async () => {
+  const user = pretendUser();
+  const opening = logOnAnonymous({ user });
+  user.emit('loggedOn', {});
+  assert.equal(await opening, user);
+  assert.deepEqual(user.logOnCalls, [{ anonymous: true }]);
+});
+
+test('a session without an account that Steam refuses fails with a plain message', async () => {
+  const user = pretendUser();
+  const opening = logOnAnonymous({ user });
+  user.emit('error', new Error('ServiceUnavailable'));
+  await assert.rejects(opening, /Could not open a session without an account: ServiceUnavailable/);
+});
+
+test('a session without an account that never opens gives up and closes', async () => {
+  const user = pretendUser();
+  await assert.rejects(logOnAnonymous({ user, timeoutMs: 5 }), /Steam did not open a session without an account in time/);
+  assert.equal(user.loggedOff, true);
+  assert.doesNotThrow(() => user.emit('error', new Error('a late failure nobody waits for')));
 });

@@ -103,6 +103,34 @@ function parse(argv) {
   };
 }
 
+// App names and types are public, so the big read goes through a second session that has no
+// account: Steam held them back from a signed-in session that had read a lot (docs/decisions.md).
+// The sign-in then reads only the few apps that session could not see. If the session without
+// an account fails, every app is read through the sign-in, as before.
+async function readApps({ steam, user, appIds, progress, onNoData, err }) {
+  let reader;
+  let apps;
+  try {
+    reader = await steam.logOnAnonymous();
+    const lost = new Promise((_, reject) => {
+      reader.on('error', (e) => reject(new Error(`Lost the session without an account (${e.message})`)));
+    });
+    lost.catch(() => {}); // only matters while this read is running
+    apps = await Promise.race([steam.fetchApps(reader, appIds, progress('Apps'), onNoData), lost]);
+  } catch (e) {
+    const why = e.message.replace(/\.( Run the command again\.)?$/, '');
+    err(`  ${why}. Reading app details through your sign-in instead.`);
+    return steam.fetchApps(user, appIds, progress('Apps'), onNoData);
+  } finally {
+    if (reader) reader.logOff();
+  }
+  const unseen = appIds.filter((id) => !apps[id]);
+  if (unseen.length) {
+    Object.assign(apps, await steam.fetchApps(user, unseen, progress('Apps left for your sign-in'), onNoData));
+  }
+  return apps;
+}
+
 async function readAccount(steam, user, licenses, err) {
   const ownId = user.steamID.accountid;
   const packageIds = [...new Set(licenses.filter((l) => Number(l.owner_id) === Number(ownId)).map((l) => Number(l.package_id)))];
@@ -119,9 +147,9 @@ async function readAccount(steam, user, licenses, err) {
   const packages = await steam.fetchPackages(user, packageIds, progress('Packages'));
   const appIds = [...new Set(Object.values(packages).flatMap((p) => p?.appids ?? []))];
   const noData = new Set();
-  const apps = await steam.fetchApps(user, appIds, progress('Apps'), (appid) => noData.add(appid));
-  if (noData.size) {
-    const ids = [...noData];
+  const apps = await readApps({ steam, user, appIds, progress, onNoData: (appid) => noData.add(appid), err });
+  const ids = [...noData].filter((id) => !apps[id]); // one session may see what the other could not
+  if (ids.length) {
     const more = ids.length > SAMPLE_SIZE ? ` and ${count(ids.length - SAMPLE_SIZE)} more` : '';
     err(`  Steam sent no data for ${plural(ids.length, 'app')} (${ids.slice(0, SAMPLE_SIZE).join(', ')}${more}). Left alone.`);
   }
